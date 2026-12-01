@@ -26,17 +26,21 @@ import { useMarketChat } from '../hooks/useMarketChat';
 import { errorText, useAppTheme } from '../components/ui';
 import { type Instrument, type Keys, type Settings as SignalSettings, type Snapshot, type Story } from '../lib/domain';
 import { upsertInstrument } from '../lib/portfolio';
+import { prioritizeTabPress, remainingTabPressMs } from '../lib/http';
 
 const tabs = ['Brief', 'Portfolio', 'Watchlist', 'Chat', 'Settings'] as const;
 type Tab = (typeof tabs)[number];
+type MountedTabs = Partial<Record<Tab, 'prepared' | 'opened'>>;
 type ChatIntent = { article: Story } | { stock: Instrument } | { closeDay: string };
 const dataTabs = ['Brief', 'Portfolio', 'Watchlist'] as const;
 
-// Keep each visited list at its original size and scroll offset. Only the visible
-// list receives new quotes, headlines and callbacks; on return it gets the latest.
-const TabContents = memo(function TabContents({ children }: { visible: boolean; brief: boolean; children: ReactNode }) {
+// A prepared screen refreshes just its first rows when quotes arrive. After the
+// user visits it, freeze the hidden list and its scroll offset until they return.
+const TabContents = memo(function TabContents({ children }: {
+  visible: boolean; brief: boolean; preparedQuotes?: Snapshot['quotes']; children: ReactNode;
+}) {
   return <>{children}</>;
-}, (old, next) => !next.visible && (next.brief || !old.visible));
+}, (old, next) => !next.visible && (next.brief || (!old.visible && old.preparedQuotes === next.preparedQuotes)));
 
 function ChatSession({ visible, intent, items, snapshot, settings, keys, onSetup }: {
   visible: boolean; intent: ChatIntent | null; items: Instrument[]; snapshot: Snapshot;
@@ -58,10 +62,10 @@ function ChatSession({ visible, intent, items, snapshot, settings, keys, onSetup
 export default function Home() {
   const { s, color } = useAppTheme();
   const [restores, setRestores] = useState(0);
-  const [{ tab, mounted }, navigate] = useState<{ tab: Tab; mounted: Tab[] }>({ tab: 'Brief', mounted: ['Brief'] });
+  const [{ tab, mounted }, navigate] = useState<{ tab: Tab; mounted: MountedTabs }>({ tab: 'Brief', mounted: { Brief: 'opened' } });
   const go = useCallback((next: Tab) => {
     Keyboard.dismiss();
-    navigate((old) => old.tab === next ? old : { tab: next, mounted: old.mounted.includes(next) ? old.mounted : [...old.mounted, next] });
+    navigate(old => old.tab === next ? old : { tab: next, mounted: { ...old.mounted, [next]: 'opened' } });
   }, []);
   const [intent, setIntent] = useState<ChatIntent | null>(null);
   const [editor, edit] = useState<{ kind: 'Portfolio' | 'Watchlist'; item?: Instrument } | null>(null);
@@ -73,25 +77,29 @@ export default function Home() {
   // Build one first screenful between network responses. A tap can always open a
   // tab directly, including before the cached brief has had an idle frame.
   const canPrepare = ready && !!phase && !selected && !editor && tab !== 'Chat' && tab !== 'Settings';
-  const nextList = canPrepare && (['Portfolio', 'Watchlist'] as const).find(name => !mounted.includes(name) &&
+  const nextList = canPrepare && (['Watchlist', 'Portfolio'] as const).find(name => !mounted[name] &&
     items.some(item => name === 'Portfolio' ? item.position : item.watched));
   useEffect(() => {
     if (!nextList || typeof requestIdleCallback !== 'function' || typeof cancelIdleCallback !== 'function') return;
     let idle: number | undefined;
-    const frame = requestAnimationFrame(() => {
+    const prepareWhenIdle = () => {
       try {
         idle = requestIdleCallback(() => {
           if (AppState.currentState === 'background' || AppState.currentState === 'inactive') return;
-          startTransition(() => navigate(old => old.mounted.includes(nextList) ? old :
-            { ...old, mounted: [...old.mounted, nextList] }));
+          const delay = remainingTabPressMs();
+          if (delay) { timer = setTimeout(prepareWhenIdle, delay); return; }
+          startTransition(() => navigate(old => old.mounted[nextList] ? old :
+            { ...old, mounted: { ...old.mounted, [nextList]: 'prepared' } }));
         });
       } catch { /* Navigation still mounts the list if the native idle scheduler is unavailable. */ }
-    });
+    };
+    // Leave the first few frames free for someone who taps as soon as refresh starts.
+    let timer = setTimeout(prepareWhenIdle, 100);
     return () => {
-      cancelAnimationFrame(frame);
+      clearTimeout(timer);
       if (idle !== undefined) cancelIdleCallback(idle);
     };
-  }, [nextList]);
+  }, [nextList, tab]);
   const providerReady = keysStatus === 'ready';
   const schedule = useDailySchedule(ready, settings.dailyRefresh);
   const openRecap = useCallback((closeDay: string) => {
@@ -166,13 +174,13 @@ export default function Home() {
       </View>
       <View style={{ flex: 1 }}>
         <BriefVisibility.Provider value={tab === 'Brief' && !selected && !editor}>
-        {dataTabs.filter((name) => mounted.includes(name)).map((name) => {
+        {dataTabs.filter(name => mounted[name]).map((name) => {
           const visible = tab === name;
           const active = visible && !selected && !editor;
           return <View key={name} style={[StyleSheet.absoluteFill, !visible && { opacity: 0 }]}
             pointerEvents={visible ? 'auto' : 'none'} aria-hidden={!visible}
             importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}>
-            <TabContents visible={active} brief={name === 'Brief'}>
+            <TabContents visible={active} brief={name === 'Brief'} preparedQuotes={mounted[name] === 'prepared' ? snapshot.quotes : undefined}>
               {name === 'Brief' && ready ? (
                 <BriefView key={restores} snapshot={snapshot} items={items} hasAi={!!settings.model && (!providerReady || !!keys.qwen)}
                   eventSettings={settings} eventKey={keys.qwen} onSetup={setup} onDiscuss={discuss} notice={notice} onRefresh={refresh} />
@@ -202,7 +210,7 @@ export default function Home() {
             }} /></>
             : keysStatus !== 'error' && <ActivityIndicator color={color.green} />}
         </ScrollView>}
-        {ready && providerReady && mounted.includes('Chat') && <ChatSession key={restores} visible={tab === 'Chat'} intent={intent}
+        {ready && providerReady && mounted.Chat && <ChatSession key={restores} visible={tab === 'Chat'} intent={intent}
           items={items} snapshot={snapshot} settings={settings} keys={keys} onSetup={setup} />}
         {tab === 'Chat' && !providerReady && (keysStatus === 'error' ? <View style={s.body}><Text style={s.small}>{notice}</Text></View> :
           <ActivityIndicator color={color.green} />)}
@@ -223,6 +231,7 @@ export default function Home() {
             accessibilityState={{ selected: t === tab }}
             aria-selected={t === tab}
             key={t}
+            onPressIn={t !== tab ? prioritizeTabPress : undefined}
             onPress={() => go(t)}
             style={{
               flex: 1,

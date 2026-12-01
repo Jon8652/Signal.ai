@@ -1,4 +1,4 @@
-import { createContext, memo, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createContext, memo, startTransition, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { FlatList, Linking, Pressable, RefreshControl, Text, useWindowDimensions, View } from 'react-native';
 import {
   labelTime,
@@ -92,7 +92,10 @@ export const Positions = memo(function Positions({
   onOpen,
   notice,
   onRefresh,
-  ...cardPreferences
+  active = true,
+  privateMode = false,
+  initialPage,
+  onPageChange,
 }: {
   items: Instrument[];
   quotes: Record<string, Quote>;
@@ -104,12 +107,20 @@ export const Positions = memo(function Positions({
 } & PortfolioCardPreferences) {
   const { s, color } = useAppTheme();
   const { height } = useWindowDimensions();
-  const { active = true, privateMode = false } = cardPreferences;
   // Revealing a prepared list takes priority over recalculating it with an incoming
   // quote batch. All valuations and row labels use the same map until it commits.
   const quotes = useDeferredValue(incomingQuotes);
-  const opened = useRef(active);
-  useLayoutEffect(() => { if (active) opened.current = true; }, [active]);
+  const [fullList, setFullList] = useState(active);
+  const expandList = useCallback(() => setFullList(true), []);
+  useEffect(() => {
+    if (!active || fullList) return;
+    // A prepared screen keeps its existing cells for the reveal frame. A scroll
+    // can expand the list immediately, including during the deferred update.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => startTransition(expandList));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [active, fullList, expandList]);
   const [showOvernight, setShowOvernight] = useState(false);
   const openOvernight = useCallback(() => setShowOvernight(true), []);
   const closeOvernight = useCallback(() => setShowOvernight(false), []);
@@ -133,12 +144,16 @@ export const Positions = memo(function Positions({
       <PositionRow item={item} quote={quotes[item.symbol]} holding={holding} value={amounts?.value.toNumber()} onOpen={onOpen} />
     </View>
   ), [quotes, holding, onOpen, s]);
-  const header = (
+  const cards = useMemo(() => portfolio && <>
+    <PortfolioCards portfolio={portfolio} onOpen={onOpen} onOpenOvernight={openOvernight}
+      active={active} privateMode={privateMode} initialPage={initialPage} onPageChange={onPageChange} />
+    <PortfolioHistoryCard privateMode={privateMode} active={active} now={sessionTime} />
+  </>, [portfolio, onOpen, openOvernight, active, privateMode, initialPage, onPageChange, sessionTime]);
+  const header = useMemo(() => (
     <View style={{ gap: s.body.gap }}>
       <Text style={s.title}>{holding ? 'Portfolio' : 'Watchlist'}</Text>
       {!!notice && <Text style={s.small} accessibilityLiveRegion="polite">{notice}</Text>}
-      {portfolio && <PortfolioCards portfolio={portfolio} onOpen={onOpen} onOpenOvernight={openOvernight} {...cardPreferences} />}
-      {holding && <PortfolioHistoryCard privateMode={privateMode} active={active} now={sessionTime} />}
+      {cards}
       <View style={s.between}>
         <Text style={s.sub}>{holding ? 'Holdings' : 'Watched stocks'} · {rows.length}</Text>
         <Button secondary label={holding ? 'Add holding' : 'Add stock'} onPress={onAdd} />
@@ -147,19 +162,20 @@ export const Positions = memo(function Positions({
         <Text style={s.text}>{holding ? 'Enter your shares and average purchase price.' : 'Add a listing to follow its price and news.'}</Text>
       </Card>}
     </View>
-  );
+  ), [s, holding, notice, cards, rows.length, onAdd]);
   // Prepare only the screenful that a user can see on first navigation. Once opened,
   // keep the full list, including while a stock detail is covering a scrolled list.
   const firstRows = Math.max(3, Math.ceil((height - (holding ? 300 : 80)) / 110));
-  const limitRows = !active && !opened.current;
-  const listRows = useMemo(() => limitRows ? rows.slice(0, firstRows) : rows, [limitRows, rows, firstRows]);
+  const listRows = useMemo(() => fullList || rows.length <= firstRows ? rows : rows.slice(0, firstRows), [fullList, rows, firstRows]);
+  const list = useMemo(() => <FlatList style={s.page} data={listRows} renderItem={renderPosition} keyExtractor={positionKey}
+    keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: s.body.padding, paddingBottom: s.body.paddingBottom }}
+    ListHeaderComponent={header} initialNumToRender={firstRows} maxToRenderPerBatch={4} windowSize={5}
+    onScrollBeginDrag={expandList} removeClippedSubviews={false} refreshControl={onRefresh &&
+      <RefreshControl refreshing={false} onRefresh={onRefresh} tintColor={color.green} />} />,
+  [s, listRows, renderPosition, header, firstRows, expandList, onRefresh, color.green]);
   return (
     <>
-      <FlatList style={s.page} data={listRows} renderItem={renderPosition} keyExtractor={positionKey}
-        keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: s.body.padding, paddingBottom: s.body.paddingBottom }}
-        ListHeaderComponent={header} initialNumToRender={firstRows} maxToRenderPerBatch={4} windowSize={5}
-        removeClippedSubviews={false} refreshControl={onRefresh &&
-          <RefreshControl refreshing={false} onRefresh={onRefresh} tintColor={color.green} />} />
+      {list}
       {portfolio && active && showOvernight && <OvernightBreakdown overnight={portfolio.overnight}
         privateMode={privateMode} onClose={closeOvernight} />}
     </>

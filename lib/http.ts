@@ -46,11 +46,36 @@ export async function waitForIdle(signal?: AbortSignal, expedite?: AbortSignal) 
 // Give touches and animations first use of the JS thread. A timeout also lets a
 // refresh progress when there is no idle frame (including a headless Android run).
 let parsing = Promise.resolve();
+let tabPressUntil = 0;
+export function prioritizeTabPress() {
+  // A provider reply can arrive between Android's touch-down and touch-up.
+  tabPressUntil = performance.now() + 100;
+}
+export function remainingTabPressMs() {
+  return Math.max(0, Math.ceil(tabPressUntil - performance.now()));
+}
 export function parseResponse<T>(body: string, parse: (text: string) => T, signal?: AbortSignal, idleThreshold = 64000): Promise<T> {
   checkActive(signal);
-  if (body.length < idleThreshold) return Promise.resolve(parse(body));
+  const large = body.length >= idleThreshold;
+  if (!large && !remainingTabPressMs()) return Promise.resolve(parse(body));
   const result = parsing.then(async () => {
-    await waitForIdle(signal);
+    if (large) await waitForIdle(signal);
+    checkActive(signal);
+    // Recheck after queueing and yielding. Read the deadline once so further
+    // touches cannot keep postponing this response.
+    const remaining = remainingTabPressMs();
+    if (remaining > 0) {
+      await new Promise<void>(resolve => {
+        const finish = () => {
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', finish);
+          resolve();
+        };
+        const timer = setTimeout(finish, remaining);
+        signal?.addEventListener('abort', finish);
+      });
+      checkActive(signal);
+    }
     return parse(body);
   });
   parsing = result.then(() => {}, () => {});
