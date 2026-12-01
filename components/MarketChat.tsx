@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { useMarketChat } from '../hooks/useMarketChat';
 import { chatScrollTarget, followChatScroll, keyboardOverlap, type ChatFollow } from '../lib/chatLayout';
@@ -12,6 +12,30 @@ const starters = [
   { question: 'Summarize the US trading day', mode: 'market' },
 ] as const;
 
+const ChatRow = memo(function ChatRow({ turn, minHeight, onAnswerTop, onSources, phase }: {
+  turn: State['turns'][number]; minHeight?: number; onAnswerTop?: (y: number) => void;
+  onSources: (id: number) => void; phase?: string;
+}) {
+  const { s, color, mode } = useAppTheme();
+  const styles = sheets[mode];
+  return <>
+    <View style={styles.question}><Text style={s.text}>{turn.question}</Text></View>
+    <View style={minHeight === undefined ? undefined : { minHeight }} testID={'chat-reply-' + turn.id}
+      onLayout={onAnswerTop && (event => onAnswerTop(event.nativeEvent.layout.y))}>
+      {!!turn.answer && <View style={s.card}>
+        {!!turn.article && <Text style={s.label}>{turn.article.title}</Text>}
+        <ChatMarkdown text={turn.answer} streaming={phase !== undefined} />
+        {turn.facts.map((fact, i) => !fact.sourceOnly && <View key={i} style={styles.fact}>
+          <Text style={s.label}>{fact.label}</Text><Text selectable style={s.small}>{fact.detail}</Text>
+        </View>)}
+        <SourcesButton sources={turn.sources} onPress={() => onSources(turn.id)} />
+      </View>}
+      {phase !== undefined && <View style={[s.row, { paddingVertical: 8 }]}><ActivityIndicator size="small" color={color.green} />
+        <Text accessibilityLiveRegion="polite" style={s.small}>{phase}</Text></View>}
+    </View>
+  </>;
+});
+
 export function MarketChat({ chat, connected, onSetup }: { chat: State; connected: boolean; onSetup: () => void }) {
   const { s, color, mode } = useAppTheme();
   const styles = sheets[mode];
@@ -24,7 +48,7 @@ export function MarketChat({ chat, connected, onSetup }: { chat: State; connecte
   const [inset, setInset] = useState(0);
   const [sourceTurn, setSourceTurn] = useState<number>();
   const closeSources = useCallback(() => setSourceTurn(undefined), []);
-  const openSources = (id: number) => { Keyboard.dismiss(); setSourceTurn(id); };
+  const openSources = useCallback((id: number) => { Keyboard.dismiss(); setSourceTurn(id); }, []);
   const shownSources = sourceTurn === undefined ? undefined : chat.pending && sourceTurn === chat.pendingId
     ? chat.partialSources : chat.turns.find((turn) => turn.id === sourceTurn)?.sources;
   const keyboardTop = useRef<number | undefined>(undefined);
@@ -53,19 +77,23 @@ export function MarketChat({ chat, connected, onSetup }: { chat: State; connecte
   const turns = busy ? [...chat.turns, { id: chat.pendingId, question: chat.pending, answer: chat.partial,
     article: undefined, facts: [], sources: chat.partialSources }] : chat.turns;
   const lastId = turns.at(-1)?.id;
-  const alignReply = () => {
+  const alignReply = useCallback(() => {
     const m = geometry.current;
     const answerTop = m.answer?.id === lastId ? m.answer?.top : undefined;
     const target = chatScrollTarget(follow.current, answerTop, m.viewport, m.content);
     if (target === undefined || Math.abs(target - m.y) <= 1 || target === m.requested) return;
     m.requested = target;
     scroll.current?.scrollTo({ y: target, animated: false });
-  };
+  }, [lastId]);
+  const onAnswerTop = useCallback((top: number) => {
+    if (lastId === undefined) return;
+    geometry.current.answer = { id: lastId, top };
+    alignReply();
+  }, [lastId, alignReply]);
   useLayoutEffect(() => {
     follow.current = 'answer';
     geometry.current.requested = undefined;
   }, [lastId]);
-  const lastReply = { minHeight: Math.max(0, height - 20) };
   return (
     <View ref={frame} collapsable={false} onLayout={measureOverlap} style={{ flex: 1, paddingBottom: inset }}>
       <View style={[s.between, styles.header]}>
@@ -98,28 +126,9 @@ export function MarketChat({ chat, connected, onSetup }: { chat: State; connecte
             <Text style={s.link}>{entry.question}  ↗</Text>
           </Pressable>)}
         </View>}
-        {turns.map((turn) => <Fragment key={turn.id}>
-          <View style={styles.question}><Text style={s.text}>{turn.question}</Text></View>
-          <View style={turn.id === lastId ? lastReply : undefined} testID={'chat-reply-' + turn.id}
-            onLayout={turn.id === lastId ? (event) => {
-              // Direct child of the scrolling content: y stays in content coordinates
-              // as the answer grows, the keyboard opens, and the user moves the list.
-              geometry.current.answer = { id: turn.id, top: event.nativeEvent.layout.y };
-              alignReply();
-            } : undefined}>
-            {!!turn.answer && <View style={s.card}>
-              {!!turn.article && <Text style={s.label}>{turn.article.title}</Text>}
-              <ChatMarkdown text={turn.answer} streaming={busy && turn.id === lastId} />
-              {turn.facts.filter((fact) => !fact.sourceOnly).map((fact, i) => <View key={i} style={styles.fact}>
-                <Text style={s.label}>{fact.label}</Text>
-                <Text selectable style={s.small}>{fact.detail}</Text>
-              </View>)}
-              <SourcesButton sources={turn.sources} onPress={() => openSources(turn.id)} />
-            </View>}
-            {busy && turn.id === lastId && <View style={[s.row, { paddingVertical: 8 }]}><ActivityIndicator size="small" color={color.green} />
-              <Text accessibilityLiveRegion="polite" style={s.small}>{chat.phase}</Text></View>}
-          </View>
-        </Fragment>)}
+        {turns.map(turn => <ChatRow key={turn.id} turn={turn} onSources={openSources}
+          minHeight={turn.id === lastId ? Math.max(0, height - 20) : undefined}
+          onAnswerTop={turn.id === lastId ? onAnswerTop : undefined} phase={busy && turn.id === lastId ? chat.phase : undefined} />)}
         {!!chat.error && <View style={{ gap: 8 }}>
           <Text accessibilityLiveRegion="polite" style={{ color: color.red }}>{chat.error}</Text>
           <Button secondary label="Retry question" onPress={chat.retry} />

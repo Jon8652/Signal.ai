@@ -109,7 +109,10 @@ export const Positions = memo(function Positions({
   const [sessionTime, setSessionTime] = useState(Date.now);
   useEffect(() => {
     if (!holding || !active) return;
-    const tick = () => setSessionTime(Date.now());
+    const tick = () => {
+      const now = Date.now();
+      setSessionTime(previous => Math.floor(previous / 60000) === Math.floor(now / 60000) ? previous : now);
+    };
     tick();
     const timer = setInterval(tick, 60000);
     return () => clearInterval(timer);
@@ -123,7 +126,7 @@ export const Positions = memo(function Positions({
         <Text style={s.title}>{holding ? 'Portfolio' : 'Watchlist'}</Text>
         {!!notice && <Text style={s.small} accessibilityLiveRegion="polite">{notice}</Text>}
         {portfolio && <PortfolioCards portfolio={portfolio} onOpen={onOpen} onOpenOvernight={openOvernight} {...cardPreferences} />}
-        {holding && <PortfolioHistoryCard privateMode={privateMode} active={active} />}
+        {holding && <PortfolioHistoryCard privateMode={privateMode} active={active} now={sessionTime} />}
         <View style={s.between}>
           <Text style={s.sub}>
             {holding ? 'Holdings' : 'Watched stocks'} · {rows.length}
@@ -147,7 +150,7 @@ export const Positions = memo(function Positions({
     </>
   );
 });
-export function Headline({ story, onDiscuss, expanded = false }: { story: Story; onDiscuss?: (story: Story) => void; expanded?: boolean }) {
+export const Headline = memo(function Headline({ story, onDiscuss, expanded = false }: { story: Story; onDiscuss?: (story: Story) => void; expanded?: boolean }) {
   const { s } = useAppTheme();
   const open = () => Linking.openURL(story.url).then(() => markPageRead(story)).catch(() => {});
   const contents = <>
@@ -168,7 +171,7 @@ export function Headline({ story, onDiscuss, expanded = false }: { story: Story;
       </View>
     </View>
   );
-}
+});
 function SinceCheckedCard({ active, privateMode, items, snapshot, onDiscuss }: {
   active: boolean; privateMode: boolean; items: Instrument[]; snapshot: Snapshot; onDiscuss?: (s: Story) => void;
 }) {
@@ -178,8 +181,8 @@ function SinceCheckedCard({ active, privateMode, items, snapshot, onDiscuss }: {
   useLayoutEffect(() => { if (!visit.viewing || !privateMode) setRevealed(false); }, [visit.viewing, privateMode]);
   const move = useMemo(() => visit.previous && largestMove(visit.previous, visit.marks), [visit.previous, visit.marks]);
   const brief = snapshot.history[0];
-  const unread = useMemo(() => visit.read && nextUnread(brief, items, visit.read, Date.now(), visit.previous?.viewedAt),
-    [visit.read, brief, items, visit.previous]);
+  const unread = useMemo(() => visit.viewing && visit.read && nextUnread(brief, items, visit.read, Date.now(), visit.previous?.viewedAt),
+    [visit.viewing, visit.read, brief, items, visit.previous]);
   const largest = move?.largest;
   return <Card>
     <Text style={s.sub}>Since you last checked</Text>
@@ -227,21 +230,26 @@ export const BriefView = memo(function BriefView({
   const b = snapshot.history[0];
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const tracked = useMemo(() => briefListings(items, snapshot.quotes), [items, snapshot.quotes]);
-  const deltas = tracked
+  const deltas = useMemo(() => tracked
     .flatMap((i) => {
       const q = snapshot.quotes[i.symbol];
       return q && q.previous !== null
         ? [{ symbol: i.symbol, change: (q.price / q.previous - 1) * 100, q }]
         : [];
     })
-    .sort((a, b) => Math.abs(b.change) - Math.abs(a.change));
+    .sort((a, b) => Math.abs(b.change) - Math.abs(a.change)), [tracked, snapshot.quotes]);
   const weekend = [0, 6].includes(new Date().getDay());
   const weekly = weekend ? weekInReview(snapshot.history) : [];
-  const sections = useMemo(() => ['Market', ...tracked.map((i) => i.symbol)], [tracked]);
+  // A price update only affects the news list if it changes the order of the tickers.
+  const order = ['Market', ...tracked.map(i => i.symbol)].join('\n');
+  const sections = useMemo(() => order.split('\n'), [order]);
   const rows = useMemo(() => b ? briefSections(b, sections) : [], [b, sections]);
-  const sectionRank = new Map(sections.map((symbol, i) => [symbol, i]));
-  const insights = b && watchInsights(b).sort((a, b) =>
-    (sectionRank.get(a.article.symbol) ?? Infinity) - (sectionRank.get(b.article.symbol) ?? Infinity));
+  const insights = useMemo(() => {
+    if (!b) return [];
+    const sectionRank = new Map(sections.map((symbol, i) => [symbol, i]));
+    return watchInsights(b).sort((a, b) =>
+      (sectionRank.get(a.article.symbol) ?? Infinity) - (sectionRank.get(b.article.symbol) ?? Infinity));
+  }, [b, sections]);
   const header = (
     <View style={{ gap: s.body.gap }}>
       <Text style={s.title}>Daily brief</Text>
@@ -318,11 +326,7 @@ export const BriefView = memo(function BriefView({
             ))}
       </Card>
     </View> : null;
-  return <FlatList data={rows} keyExtractor={(row) => row.symbol} keyboardShouldPersistTaps="handled"
-    contentContainerStyle={{ padding: s.body.padding, paddingBottom: s.body.paddingBottom }}
-    initialNumToRender={2} maxToRenderPerBatch={3} windowSize={5}
-    onRefresh={onRefresh} refreshing={false} ListHeaderComponent={header} ListFooterComponent={footer}
-    renderItem={({ item: { symbol, preview, more, coveredAbove } }) => {
+  const renderSection = useCallback(({ item: { symbol, preview, more, coveredAbove } }: { item: (typeof rows)[number] }) => {
       const key = (b.newsMode ?? 'strict') + '-' + symbol;
       const display = expanded[key] ? [...preview, ...more].sort((a, z) => z.published - a.published) : preview;
       return <View style={{ paddingTop: s.body.gap }}><Card>
@@ -337,5 +341,11 @@ export const BriefView = memo(function BriefView({
           <Text style={s.link}>{expanded[key] ? 'Show fewer' : 'Show ' + more.length + ' more'}</Text>
         </Pressable>}
       </Card></View>;
-    }} />;
+    }, [b, expanded, onDiscuss, s]);
+  return <FlatList data={rows} keyExtractor={sectionKey} keyboardShouldPersistTaps="handled"
+    contentContainerStyle={{ padding: s.body.padding, paddingBottom: s.body.paddingBottom }}
+    initialNumToRender={2} maxToRenderPerBatch={3} windowSize={5}
+    onRefresh={onRefresh} refreshing={false} ListHeaderComponent={header} ListFooterComponent={footer} renderItem={renderSection} />;
 });
+
+const sectionKey = (row: { symbol: string }) => row.symbol;

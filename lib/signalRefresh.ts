@@ -34,23 +34,37 @@ async function refreshMarketData(input: Input, kind: RefreshKind, signal: AbortS
   checkActive(signal);
   observer.onSnapshot?.(snapshot);
   observer.onPhase?.('Refreshing quotes');
+  // The batch, fallback and final result can be different maps of exactly the same
+  // quote objects. Preserve the map already on screen until an observation changes.
+  function withQuotes(quotes: Snapshot['quotes']) {
+    const old = snapshot.quotes;
+    const symbols = Object.keys(quotes);
+    return quotes === old || (symbols.length === Object.keys(old).length && symbols.every(symbol => quotes[symbol] === old[symbol]))
+      ? snapshot : { ...snapshot, quotes };
+  }
   // Public structured trades and closing prices cover the unattended pass. Opening the
   // app retains both the Alpha budget and the full quote-source lookup for missing trades.
   const quoteKeys = kind === 'background' ? { alpha: '', qwen: '' } : keys;
   const quotes = await getQuotes(items, snapshot.quotes, quoteKeys, settings, (partial) => {
-    if (!signal.aborted) observer.onSnapshot?.({ ...snapshot, quotes: partial });
+    if (signal.aborted || !observer.onSnapshot) return;
+    const updated = withQuotes(partial);
+    if (updated !== snapshot) {
+      snapshot = updated;
+      observer.onSnapshot(updated);
+    }
   }, signal);
   checkActive(signal);
   const quoteUpdated = items.some(({ symbol }) => {
     const q = quotes[symbol];
     return q && Math.max(q.checked, q.extended?.checked ?? 0, q.overnight?.checked ?? 0) >= started;
   });
-  snapshot = { ...snapshot, quotes };
+  const beforeFinal = snapshot;
+  snapshot = withQuotes(quotes);
   await store.saveSnapshot(snapshot, settings.newsMode);
   await store.savePerformanceQuotes(quotes);
   if (quoteUpdated) observer.onSaved?.('quotes');
   checkActive(signal);
-  observer.onSnapshot?.(snapshot);
+  if (snapshot !== beforeFinal) observer.onSnapshot?.(snapshot);
 
   const previous = snapshot.history.find((b) => (b.newsMode ?? 'strict') === settings.newsMode);
   const scope = newsScope(input);

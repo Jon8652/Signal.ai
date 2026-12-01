@@ -3,6 +3,24 @@ import assert from 'node:assert/strict';
 import { readChatStream } from '../lib/chatStream.ts';
 import { chatLink, parseChatMarkdown } from '../lib/chatMarkdown.ts';
 import { chatScrollTarget, followChatScroll, keyboardOverlap } from '../lib/chatLayout.ts';
+import { createGroundedReader, readGroundedStream } from '../lib/groundedStream.ts';
+
+test('incremental checking preserves citations and drops unsupported figures at every stream boundary', () => {
+  const text = '  \r\n[[0]] **Market** opened higher. The quote was $90.' +
+    '\r\n \t\r\n[[1,0]] Technology shares led.\n\n[[99]] Unsupported.\n\n[[0]] More coverage.\nPotential price twenty.';
+  const sources = [{ label: 'Market' }, { label: 'Stocks' }];
+  for (const grounded of [true, false]) for (const length of [1, 2, 7, 30]) {
+    const append = createGroundedReader(sources, grounded);
+    for (let i = 0; i < text.length; i += length) {
+      assert.deepEqual(append(text.slice(i, i + length)), readGroundedStream(text.slice(0, i + length), sources, grounded));
+    }
+  }
+  const append = createGroundedReader(sources, true);
+  const initial = append('[[0]] Stable.\n\n' + ' '.repeat(18000));
+  assert.deepEqual(append('[[1]] Outside the limit.'), initial);
+  assert.deepEqual(initial, { text: 'Stable.', refs: [0] });
+  assert.deepEqual(readGroundedStream(text, sources, true), { text: '**Market** opened higher.\n\nTechnology shares led.\n\nMore coverage.', refs: [0, 1] });
+});
 
 const enc = new TextEncoder();
 function event(delta) {

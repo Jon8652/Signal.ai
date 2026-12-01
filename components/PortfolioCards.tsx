@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { priceText, type Instrument, type PortfolioPage } from '../lib/domain';
 import type { Portfolio } from '../lib/portfolio';
@@ -13,7 +13,7 @@ export type PortfolioCardPreferences = {
   initialPage?: PortfolioPage;
   onPageChange?: (page: PortfolioPage) => void;
 };
-export function PortfolioCards({ portfolio, onOpen, onOpenOvernight, active = true, privateMode = false, initialPage = 'value', onPageChange }:
+export const PortfolioCards = memo(function PortfolioCards({ portfolio, onOpen, onOpenOvernight, active = true, privateMode = false, initialPage = 'value', onPageChange }:
   { portfolio: Portfolio; onOpenOvernight: () => void; onOpen: (item: Instrument) => void } & PortfolioCardPreferences) {
   const { holdings, tiles, total, gain, session, overnight } = portfolio;
   const { s, color, mode } = useAppTheme();
@@ -32,7 +32,7 @@ export function PortfolioCards({ portfolio, onOpen, onOpenOvernight, active = tr
     const blur = Platform.OS === 'android' ? AppState.addEventListener('blur', () => setRevealed(false)) : null;
     return () => { changes.remove(); blur?.remove(); };
   }, [privateMode]);
-  const nightDate = overnightDateLabel(overnight.day);
+  const nightDate = useMemo(() => overnightDateLabel(overnight.day), [overnight.day]);
   const window = useWindowDimensions();
   const [measuredWidth, setMeasuredWidth] = useState(0);
   const width = measuredWidth || Math.max(1, window.width - 2 * s.body.padding);
@@ -61,9 +61,7 @@ export function PortfolioCards({ portfolio, onOpen, onOpenOvernight, active = tr
   }
   const usable = Math.max(1, width - 32);
   const map = useHeatmapLayout(tiles, usable);
-  const sessionLabel = session && new Date(session + 'T12:00:00Z').toLocaleDateString(undefined, {
-    month: 'short', day: 'numeric', timeZone: 'UTC',
-  });
+  const sessionLabel = useMemo(() => session && overnightDateLabel(session), [session]);
   const totalText = masked ? '••••••' : tiles.length || !holdings.length ? priceText(total) : '—';
   const gainText = masked ? '' : tiles.length ? priceText(gain) + ' unrealized gain/loss' :
     holdings.length ? 'Waiting for holding prices' : 'Add a holding to track its value';
@@ -175,7 +173,7 @@ export function PortfolioCards({ portfolio, onOpen, onOpenOvernight, active = tr
       </View>
     </View>
   );
-}
+});
 
 const cardStyles = themedStyles(({ s, color }) => StyleSheet.create({
   hiddenAmount: { color: 'rgba(223,240,230,0.10)', textShadowColor: '#D7E9DF', textShadowRadius: 7,

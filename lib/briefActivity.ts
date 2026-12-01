@@ -54,10 +54,10 @@ export function nextUnread(brief: Brief | undefined, items: Instrument[], read: 
   for (const story of [...brief.stories, ...(brief.insights || []).map(i => i.article)]) {
     if (!Number.isFinite(story.published) || story.published > now || story.published < now - 48 * 3600000) continue;
     const rank = holdings.has(story.symbol) ? 4 : topics.has(story.url) ? 3 : watchlist.has(story.symbol) ? 2 : story.symbol === 'Market' ? 1 : 0;
-    if (!rank || articleKeys(story).some(key => read.has(key))) continue;
     const priority = rank + (story.published > lastView ? 4 : 0);
-    if (!best || priority > best.rank || (priority === best.rank && story.published > best.story.published))
-      best = { story, rank: priority };
+    if (!rank || (best && (priority < best.rank || (priority === best.rank && story.published <= best.story.published)))) continue;
+    if (read.size && articleKeys(story).some(key => read.has(key))) continue;
+    best = { story, rank: priority };
   }
   return best?.story;
 }

@@ -142,17 +142,18 @@ export default function Home() {
       <View style={{ flex: 1 }}>
         {dataTabs.filter((name) => visited.includes(name)).map((name) => {
           const visible = tab === name;
+          const active = visible && !selected && !editor;
           return <View key={name} style={[StyleSheet.absoluteFill, !visible && { opacity: 0 }]}
             pointerEvents={visible ? 'auto' : 'none'} aria-hidden={!visible}
             importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}>
-            <TabContents visible={visible}>
+            <TabContents visible={active}>
               {name === 'Brief' && ready ? (
-                <BriefView key={restores} active={visible && !selected && !editor} snapshot={snapshot} items={items} hasAi={!!keys.qwen && !!settings.model}
+                <BriefView key={restores} active={active} snapshot={snapshot} items={items} hasAi={!!keys.qwen && !!settings.model}
                   eventSettings={settings} eventKey={keys.qwen} onSetup={setup} onDiscuss={discuss} notice={notice} onRefresh={refresh} />
               ) : ready && name !== 'Brief' ? (
                 <Positions key={restores} items={items} quotes={snapshot.quotes} holding={name === 'Portfolio'}
                   notice={notice} onRefresh={refresh}
-                  active={visible && (!settings.privateMode || (!selected && !editor))} privateMode={settings.privateMode}
+                  active={active} privateMode={settings.privateMode}
                   initialPage={model.portfolioPage} onPageChange={choosePortfolioPage}
                   onAdd={name === 'Portfolio' ? addHolding : addWatched}
                   onOpen={name === 'Portfolio' ? openHolding : openWatched} />

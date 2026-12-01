@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { companyIdentity, reviewSavedBriefs } from '../lib/companyNews.ts';
+import { companyIdentity, createBriefReviewer, reviewSavedBriefs } from '../lib/companyNews.ts';
 import { examples } from '../lib/domain.ts';
 import { briefListings, heatColor, heatInk, portfolioSummary } from '../lib/portfolio.ts';
 import { samplePortfolio } from './portfolio.fixture.mjs';
@@ -166,4 +166,15 @@ test('larger daily moves darken both color ramps and all tile labels retain cont
     }
   }
   assert.notEqual(heatColor(0), heatColor(null));
+});
+test('a cached article is reviewed again under new listing rules and ages out on reopen', () => {
+  const now = Date.parse('2026-12-01T17:00:00Z');
+  const story = { symbol: 'NIO', title: 'NiO-SnO2 nanocomposite ratios studied by researchers', publisher: 'CNBC',
+    url: 'https://www.cnbc.com/2026/12/01/materials-research.html', published: now, accessCheckedAt: now };
+  const history = [{ newsMode: 'normal', checked: now, stories: [story], coverage: { NIO: 'Verified' } }];
+  const review = createBriefReviewer([], 'normal');
+  assert.equal(review(history, now - 1000)[0].stories.length, 0);
+  assert.equal(review(history, now)[0].stories.length, 1);
+  assert.equal(review(history, now + 48 * 3600000 + 1)[0].stories.length, 0);
+  assert.equal(createBriefReviewer(examples, 'normal')(history, now)[0].stories.length, 0);
 });

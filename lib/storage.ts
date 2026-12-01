@@ -8,8 +8,24 @@ import { dailyRefreshModule } from './dailySchedule';
 import { restoreSettings, type BackgroundRefreshStatus, type Instrument, type PortfolioPage, type Quote, type Settings, type Keys } from './domain';
 
 const prefix = '@signal/personal-v1/';
-export const loadPerformanceHistory = () => read<PortfolioHistory>('performance', emptyHistory());
+let performanceRead: Promise<PortfolioHistory> | undefined;
+export function loadPerformanceHistory() {
+  // Headless refresh, the chart and the activity share this JS runtime. Parse the
+  // growing history once and replace the cached value only after its write commits.
+  if (!performanceRead) {
+    const loading = read<PortfolioHistory>('performance', emptyHistory()).catch(error => {
+      if (performanceRead === loading) performanceRead = undefined;
+      throw error;
+    });
+    performanceRead = loading;
+  }
+  return performanceRead;
+}
 const historyListeners = new Set<(history: PortfolioHistory) => void>();
+function historyCommitted(history: PortfolioHistory) {
+  performanceRead = Promise.resolve(history);
+  historyListeners.forEach(listener => listener(history));
+}
 export function subscribePerformance(listener: (history: PortfolioHistory) => void) {
   historyListeners.add(listener);
   return () => { historyListeners.delete(listener); };
@@ -29,7 +45,7 @@ export async function restorePersonalData(data: import('./backup').PersonalData)
       [prefix + 'portfolioPage', data.portfolioPage],
       [prefix + 'performance', JSON.stringify(history)],
     ]);
-    historyListeners.forEach(listener => listener(history));
+    historyCommitted(history);
   });
 }
 async function read<T>(key: string, fallback: T): Promise<T> {
@@ -67,7 +83,7 @@ export function savePerformanceQuotes(quotes: Record<string, Quote>) {
     const history = recordObservation(previous, items, quotes);
     if (history !== previous) {
       await AsyncStorage.setItem(prefix + 'performance', JSON.stringify(history));
-      historyListeners.forEach(listener => listener(history));
+      historyCommitted(history);
     }
   });
 }
@@ -78,7 +94,7 @@ export const saveInstruments = (items: Instrument[], quotes: Record<string, Quot
     const writes: [string, string][] = [[prefix + 'instruments', JSON.stringify(items)]];
     if (history !== previous) writes.push([prefix + 'performance', JSON.stringify(history)]);
     await AsyncStorage.multiSet(writes);
-    if (history !== previous) historyListeners.forEach(listener => listener(history));
+    if (history !== previous) historyCommitted(history);
   });
 function aiKey(base: string) {
   return 'signal.ai.' + new URL(base).host.replace(/[^a-zA-Z0-9.-]/g, '_');

@@ -1,5 +1,6 @@
 import type { Listing, Quote } from './domain';
 import { Decimal } from 'decimal.js';
+import { marketClock } from './marketClock.ts';
 
 type Raw = Record<string, unknown>;
 // Providers can disagree about the OTC quotation tier for the same US security.
@@ -79,46 +80,29 @@ export function parseCnbc(row: Raw, now: number): { listing: Listing; quote: Quo
     },
   };
 }
-const venues: Record<string, [string, string, string]> = {
-  NASDAQ: ['America/New_York', '09:30', '16:00'],
-  NYSE: ['America/New_York', '09:30', '16:00'],
-  OTCPK: ['America/New_York', '09:30', '16:00'],
-  XETRA: ['Europe/Berlin', '09:00', '17:30'],
-  'Euronext Amsterdam': ['Europe/Amsterdam', '09:00', '17:30'],
-  'Euronext Paris': ['Europe/Paris', '09:00', '17:30'],
-  'Euronext Brussels': ['Europe/Brussels', '09:00', '17:30'],
-  'London Stock Exchange': ['Europe/London', '08:00', '16:30'],
-  'Borsa Italiana': ['Europe/Rome', '09:00', '17:30'],
-  'Bolsa de Madrid': ['Europe/Madrid', '09:00', '17:30'],
+const venues: Record<string, [string, number, number]> = {
+  NASDAQ: ['America/New_York', 9 * 60 + 30, 16 * 60],
+  NYSE: ['America/New_York', 9 * 60 + 30, 16 * 60],
+  OTCPK: ['America/New_York', 9 * 60 + 30, 16 * 60],
+  XETRA: ['Europe/Berlin', 9 * 60, 17 * 60 + 30],
+  'Euronext Amsterdam': ['Europe/Amsterdam', 9 * 60, 17 * 60 + 30],
+  'Euronext Paris': ['Europe/Paris', 9 * 60, 17 * 60 + 30],
+  'Euronext Brussels': ['Europe/Brussels', 9 * 60, 17 * 60 + 30],
+  'London Stock Exchange': ['Europe/London', 8 * 60, 16 * 60 + 30],
+  'Borsa Italiana': ['Europe/Rome', 9 * 60, 17 * 60 + 30],
+  'Bolsa de Madrid': ['Europe/Madrid', 9 * 60, 17 * 60 + 30],
 };
-const sessionFormats = new Map<string, Intl.DateTimeFormat>();
-const tradingClocks = new Map<string, Intl.DateTimeFormat>();
 export function quoteSessionDay(listing: Listing, quote: Pick<Quote, 'at' | 'daily'>) {
   if (!Number.isFinite(quote.at) || quote.at <= 0) return '';
   if (quote.daily) return new Date(quote.at).toISOString().slice(0, 10);
   const zone = (venues[listing.exchange] || venues.NYSE)[0];
-  let format = sessionFormats.get(zone);
-  if (!format) {
-    format = new Intl.DateTimeFormat('en-US', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' });
-    sessionFormats.set(zone, format);
-  }
-  const parts = format.formatToParts(quote.at);
-  return ['year', 'month', 'day'].map((unit) => parts.find((p) => p.type === unit)?.value).join('-');
+  return marketClock(quote.at, zone).date;
 }
 export function withinTradingHours(listing: Listing, now: number) {
   const venue = venues[listing.exchange] || (listing.currency === 'USD' ? venues.NYSE : undefined);
   if (!venue) return true;
-  let clockFormat = tradingClocks.get(venue[0]);
-  if (!clockFormat) {
-    clockFormat = new Intl.DateTimeFormat('en-GB', {
-      timeZone: venue[0], weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-    });
-    tradingClocks.set(venue[0], clockFormat);
-  }
-  const parts = clockFormat.formatToParts(now);
-  const part = (kind: string) => parts.find((p) => p.type === kind)?.value;
-  const clock = part('hour') + ':' + part('minute');
-  return !['Sat', 'Sun'].includes(part('weekday') || '') && clock >= venue[1] && clock < venue[2];
+  const { weekday, minute } = marketClock(now, venue[0]);
+  return weekday !== 'Sat' && weekday !== 'Sun' && minute >= venue[1] && minute < venue[2];
 }
 export function needsIntraday(listing: Listing, quote: Quote | undefined, now: number) {
   if (!quote || now - quote.at > 4 * 86400000) return true;

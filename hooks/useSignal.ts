@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { defaultSettings, visibleBriefHistory, type Instrument, type Keys, type PortfolioPage, type Settings, type Snapshot } from '../lib/domain';
 import { refreshForeground } from '../lib/signalRefresh';
-import { reviewSavedBriefs } from '../lib/companyNews';
+import { createBriefReviewer } from '../lib/companyNews';
 import * as store from '../lib/storage';
 
 type Model = { settings: Settings; keys: Keys; items: Instrument[]; snapshot: Snapshot; used: number; portfolioPage: PortfolioPage };
@@ -129,11 +129,12 @@ export function useSignal() {
     update({ portfolioPage });
     void store.savePortfolioPage(portfolioPage).catch(() => say('Could not save your Portfolio view.'));
   }, [update]);
+  const review = useMemo(() => createBriefReviewer(model.items, model.settings.newsMode), [model.items, model.settings.newsMode]);
   const history = useMemo(() => {
     const now = Math.max(reviewTime, Date.now());
     const visible = visibleBriefHistory(model.snapshot.history, model.settings.newsMode, now);
-    return reviewSavedBriefs(visible, model.items, model.settings.newsMode, now);
-  }, [model.snapshot.history, model.items, model.settings.newsMode, reviewTime]);
+    return review(visible, now);
+  }, [model.snapshot.history, model.settings.newsMode, review, reviewTime]);
   const snapshot = useMemo(() => ({ ...model.snapshot, history }), [model.snapshot, history]);
   const refresh = useCallback(() => run(true), [run]);
   return { model: { ...model, snapshot }, ready, phase, notice, refresh, saveItems, configure, choosePortfolioPage, restore };

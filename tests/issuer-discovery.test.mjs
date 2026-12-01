@@ -248,3 +248,39 @@ test('an earnings 8-K uses its SEC exhibit as the single source, including when 
   assert.deepEqual(cached.entries.filter(e=>e.kind==='reported'),found.entries);
   assert.deepEqual(cached.entries.filter(e=>e.kind==='upcoming'),[upcoming]);
 });
+
+test('a multi-issuer refresh reads the SEC directory once per run and retries expired data on the next run', async t => {
+  cache.clear();
+  let clock = Date.parse('2027-06-01T18:00:00Z'), reads = 0, requests = 0;
+  t.mock.method(Date, 'now', () => clock);
+  const settings = { ...config, secContact: 'test@example.org' };
+  const dirKey = prefix + 'sec-issuer-directory';
+  const items = Array.from({ length: 12 }, (_, i) => ({ ...stock('FIX' + i, 'Fixture ' + i + ' Inc'), irUrl: ir }));
+  const companies = Object.fromEntries(Array.from({ length: 10000 }, (_, i) => ['Directory company ' + i, String(i)]));
+  cache.set(dirKey, JSON.stringify({ at: clock, map: { symbols: {}, companies } }));
+  t.mock.method(globalThis.issuerFixtureStore, 'getItem', async k => {
+    if (k === dirKey) reads++;
+    return cache.get(k) ?? null;
+  });
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.endsWith('/company_tickers.json')) {
+      requests++;
+      if (requests === 1) throw Error('offline');
+      return Response.json({ 0: { ticker: 'FIX0', cik_str: 1234567, title: items[0].name } });
+    }
+    if (url.includes('/submissions/')) return Response.json(submissions('1234567', 'FIX0'));
+    return page('<html><title>Investor relations</title><p>Company announcements</p></html>');
+  });
+  await refreshIssuerEvents(items, settings, '', signal());
+  assert.equal(reads, 1);
+  assert.equal(requests, 0);
+  clock += 15 * 86400000;
+  await refreshIssuerEvents(items, settings, '', signal());
+  assert.equal(reads, 2);
+  assert.equal(requests, 1);
+  clock += 86400000;
+  await refreshIssuerEvents(items, settings, '', signal());
+  assert.equal(reads, 3);
+  assert.equal(requests, 2);
+  assert.equal(JSON.parse(cache.get(dirKey)).map.symbols.FIX0, '1234567');
+});

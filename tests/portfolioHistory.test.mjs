@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
 import { emptyHistory, recordObservation, historyWindow } from '../lib/portfolioHistory.ts';
 import { defaultSettings } from '../lib/domain.ts';
 import { parseBackup, serializeBackup } from '../lib/backup.ts';
@@ -62,4 +63,52 @@ test('New York date buckets, range selection and encrypted backup payload preser
   const { performance, ...legacy } = payload;
   assert.equal(parseBackup(serializeBackup(legacy)).performance, undefined);
   assert.throws(() => serializeBackup({ ...payload, items: [nvda] }));
+});
+
+test('chart and refresh share one history read, retry failures and see only committed changes after restore or edit', async () => {
+  const rows = new Map(), state = { reads: 0, failRead: true, failWrite: false };
+  const storage = {
+    getItem: async key => {
+      if (key.endsWith('/performance')) {
+        state.reads++;
+        if (state.failRead) throw Error('read failed');
+      }
+      return rows.get(key) ?? null;
+    },
+    multiSet: async pairs => {
+      if (state.failWrite) throw Error('write failed');
+      for (const [key, value] of pairs) rows.set(key, value);
+    },
+  };
+  globalThis.historyDevice = storage;
+  const hooks = registerHooks({ resolve(name, context, next) {
+    const mock = name === '@react-native-async-storage/async-storage' ? 'export default globalThis.historyDevice' :
+      name === 'expo-secure-store' ? 'export default {}' :
+      context.parentURL?.endsWith('/storage.ts') && name === './dailySchedule' ? 'export const dailyRefreshModule=null' : undefined;
+    if (mock) return { url: 'data:text/javascript,' + encodeURIComponent(mock), shortCircuit: true };
+    if (context.parentURL?.includes('/lib/') && name.startsWith('.') && !name.endsWith('.ts')) return next(name + '.ts', context);
+    return next(name, context);
+  } });
+  try {
+    const service = await import('../lib/storage.ts');
+    await assert.rejects(service.loadPerformanceHistory(), /read failed/);
+    state.failRead = false;
+    const [first, concurrent] = await Promise.all([service.loadPerformanceHistory(), service.loadPerformanceHistory()]);
+    assert.strictEqual(concurrent, first);
+    assert.equal(state.reads, 2);
+    const observed = Date.now() - 60000;
+    const restored = recordObservation(emptyHistory(), [nvda], { NVDA: quote('NVDA', 50, observed) }, observed);
+    const backup = { items: [nvda], settings: defaultSettings, portfolioPage: 'value', performance: restored };
+    state.failWrite = true;
+    await assert.rejects(service.restorePersonalData(backup), /write failed/);
+    assert.strictEqual(await service.loadPerformanceHistory(), first);
+    state.failWrite = false;
+    await service.restorePersonalData(backup);
+    assert.strictEqual(await service.loadPerformanceHistory(), restored);
+    await service.saveInstruments([], {});
+    assert.equal((await service.loadPerformanceHistory()).points.at(-1).value, 0);
+    await service.restorePersonalData({ ...backup, performance: undefined });
+    assert.deepEqual(await service.loadPerformanceHistory(), emptyHistory());
+    assert.equal(state.reads, 2);
+  } finally { hooks.deregister(); delete globalThis.historyDevice; }
 });

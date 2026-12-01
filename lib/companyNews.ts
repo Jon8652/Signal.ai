@@ -119,17 +119,25 @@ export function companyIdentity(listing: Listing) {
     aliases: profile?.aliases, listings: profile?.listings, localSymbol: profile?.localSymbol };
 }
 
-export function reviewSavedBriefs(history: Brief[], listings: Listing[], mode: NewsMode = 'strict', now = Date.now()): Brief[] {
+export function createBriefReviewer(listings: Listing[], mode: NewsMode) {
   const companies = new Map(listings.map((item) => [item.symbol, companyIdentity(item)]));
-  function keep(story: Story, asOf: number) {
-    if (!story.accessCheckedAt || !publisherUrl(story.url, mode) || !editorialTitle(story.title, mode) || !editorialTitle(story.publisher ?? '', mode) ||
-        (mode !== 'strict' && !recentArticle(story.published, asOf, mode))) return false;
+  const decisions = new WeakMap<Story, boolean>();
+  function matches(story: Story) {
+    if (!story.accessCheckedAt || !publisherUrl(story.url, mode) || !editorialTitle(story.title, mode) || !editorialTitle(story.publisher ?? '', mode)) return false;
     const credit = story.publisher?.match(/^(.+) via (?:Yahoo Finance|Nasdaq)$/i)?.[1];
     if (credit && !syndicatedCreditAllowed(credit, mode)) return false;
     const company = companies.get(story.symbol);
     return !company || company.matches(story.title, story.summary);
   }
-  return history.filter((brief) => (brief.newsMode ?? 'strict') === mode).map((brief, index) => {
+  function keep(story: Story, asOf: number) {
+    if (mode !== 'strict' && !recentArticle(story.published, asOf, mode)) return false;
+    const cached = decisions.get(story);
+    if (cached !== undefined) return cached;
+    const allowed = matches(story);
+    decisions.set(story, allowed);
+    return allowed;
+  }
+  return (history: Brief[], now: number) => history.filter((brief) => (brief.newsMode ?? 'strict') === mode).map((brief, index) => {
     const asOf = index > 0 && Number.isFinite(brief.checked) ? brief.checked : now;
     const stories = brief.stories.filter((s) => keep(s, asOf));
     if (mode !== 'strict') stories.sort((a, b) => b.published - a.published);
@@ -143,4 +151,8 @@ export function reviewSavedBriefs(history: Brief[], listings: Listing[], mode: N
     }
     return { ...brief, stories, insights, coverage };
   });
+}
+
+export function reviewSavedBriefs(history: Brief[], listings: Listing[], mode: NewsMode = 'strict', now = Date.now()) {
+  return createBriefReviewer(listings, mode)(history, now);
 }

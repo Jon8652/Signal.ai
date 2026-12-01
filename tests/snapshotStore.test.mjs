@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import { createSnapshotStore } from '../lib/snapshotStore.ts';
 
 const prefix = '@signal/personal-v1/', indexKey = prefix + 'snapshot';
@@ -25,6 +26,27 @@ function device() {
   return { db, storage, writes, reopen: () => createSnapshotStore(storage, prefix, async () => db.get(indexKey)) };
 }
 const archived = (day, newsMode) => ({ day, newsMode, stories: [], checked: Date.now(), coverage: {}, curated: false });
+
+test('reloading an unchanged view preserves history, while the weekend and same-day edits are visible', async () => {
+  const { reopen, writes } = device(), store = reopen();
+  const friday = archived('2026-12-04', 'normal'), monday = archived('2026-11-30', 'normal');
+  await store.save({ quotes: {}, history: [friday, monday] }, 'normal');
+  const time = +new Date(2026, 11, 4, 12), weekday = await store.load('normal', time);
+  assert.strictEqual(await store.load('normal', time), weekday);
+  const priced = { ...weekday, quotes: { META: { price: 100 } } };
+  await store.save(priced, 'normal');
+  assert.strictEqual(await store.load('normal', time), priced);
+  const count = writes.length;
+  await store.save(priced, 'normal');
+  assert.equal(writes.length, count);
+  const saturday = Number(new Date(2026, 11, 5, 12));
+  const weekend = await store.load('normal', saturday);
+  assert.deepEqual(weekend.history.map(b => b.day), [friday.day, monday.day]);
+  const updated = { ...friday, checked: friday.checked + 1 };
+  await store.save({ ...weekend, history: [updated, monday] }, 'normal');
+  assert.deepEqual(writes.at(-1), [prefix + 'brief/normal/' + friday.day]);
+  assert.deepEqual((await reopen().load('normal', saturday)).history, [updated, monday]);
+});
 
 test('a weekday opens only one of ninety archive rows, retaining unmaterialized history on save', async () => {
   const { storage, reopen } = device();

@@ -1,11 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeBudget } from '../lib/budget.ts';
-import { parseCnbc, parseYahoo, parseAlpha, parseNasdaq, needsIntraday, matchesYahooListing } from '../lib/quotes.ts';
+import { parseCnbc, parseYahoo, parseAlpha, parseNasdaq, needsIntraday, matchesYahooListing, withinTradingHours, quoteSessionDay } from '../lib/quotes.ts';
 import { restoreSettings, valuation, positiveDecimal, normalizeBase } from '../lib/domain.ts';
 import { selectEvidence } from '../lib/evidence.ts';
 
 const now = Date.parse('2026-11-30T15:20:00Z');
+test('cached market minutes keep venue dates and opening boundaries distinct across spring DST', () => {
+  const us = { exchange: 'NASDAQ', currency: 'USD' }, eu = { exchange: 'XETRA', currency: 'EUR' };
+  const at = iso => Date.parse('2026-03-09T' + iso + 'Z');
+  const day = (listing, time) => quoteSessionDay(listing, { at: at(time), daily: false });
+  assert.equal(day(us, '00:05:00'), '2026-03-08');
+  assert.equal(day(eu, '00:05:00'), '2026-03-09');
+  assert.equal(withinTradingHours(us, at('13:29:59.999')), false);
+  assert.equal(withinTradingHours(us, at('13:30:00.000')), true);
+  assert.equal(withinTradingHours(eu, at('16:30:00')), false);
+  assert.equal(withinTradingHours(us, at('16:30:00')), true);
+  assert.equal(withinTradingHours(us, at('20:00:00')), false);
+  assert.equal(quoteSessionDay(us, { at: at('00:05:00'), daily: true }), '2026-03-09');
+});
+
 test('matched US OTC tickers tolerate different tier names while rejecting other securities and exchanges', () => {
   const xiaomi = {symbol:'XIACY', exchange:'OTCQB', currency:'USD'};
   for (const [item, tier] of [[xiaomi, 'PNK'], [{ ...xiaomi, exchange: 'OTCQX'}, 'OQX']])

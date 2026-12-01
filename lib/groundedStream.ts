@@ -19,20 +19,44 @@ function checkedLine(line: string) {
   return kept;
 }
 
-export function readGroundedStream(raw: string, sources: Source[], needsRefs: boolean) {
-  const paragraphs: string[] = [];
+function checkedBlock(block: string, sources: Source[], needsRefs: boolean) {
+  const marker = /^\s*\[\[([\d, ]+)\]\]\s*/.exec(block);
+  const refs = marker ? [...new Set(marker[1].split(',').map((id) => id.trim())
+    .filter((id) => /^\d+$/.test(id)).map(Number).filter((id) => id < sources.length))] : [];
+  if ((needsRefs && !refs.length) || (!marker && block.startsWith('[['))) return;
+  // The source sheet constructs links from verified evidence separately.
+  const rawProse = block.slice(marker?.[0].length ?? 0).replace(/[[\]<>]/g, '').trim();
+  const prose = rawProse.split('\n').map(checkedLine).join('\n').trim();
+  if (prose) return { text: prose, refs };
+}
+
+// Only the trailing paragraph can still change. A partial sentence must be checked
+// again when more tokens arrive, including when a number or URL crosses two chunks.
+export function createGroundedReader(sources: Source[], needsRefs: boolean) {
   const cited = new Set<number>();
-  for (const block of raw.slice(0, 18000).trimStart().split(/\r?\n[ \t]*\r?\n/)) {
-    const marker = /^\s*\[\[([\d, ]+)\]\]\s*/.exec(block);
-    const refs = marker ? [...new Set(marker[1].split(',').map((id) => id.trim())
-      .filter((id) => /^\d+$/.test(id)).map(Number).filter((id) => id < sources.length))] : [];
-    if ((needsRefs && !refs.length) || (!marker && block.startsWith('[['))) continue;
-    // The source sheet constructs links from verified evidence separately.
-    const rawProse = block.slice(marker?.[0].length ?? 0).replace(/[[\]<>]/g, '').trim();
-    const prose = rawProse.split('\n').map(checkedLine).join('\n').trim();
-    if (!prose) continue;
-    refs.forEach((id) => cited.add(id));
-    paragraphs.push(prose);
-  }
-  return { text: paragraphs.join('\n\n'), refs: [...cited] };
+  let complete = '', tail = '', length = 0, started = false;
+  let result: { text: string; refs: number[] } = { text: '', refs: [] };
+  return (delta: string) => {
+    if (!delta || length >= 18000) return result;
+    tail += delta.slice(0, 18000 - length);
+    length += delta.length;
+    if (!started) { tail = tail.trimStart(); started = tail.length > 0; }
+    const blocks = tail.split(/\r?\n[ \t]*\r?\n/);
+    tail = blocks.pop()!;
+    for (const block of blocks) {
+      const safe = checkedBlock(block, sources, needsRefs);
+      if (!safe) continue;
+      complete += (complete ? '\n\n' : '') + safe.text;
+      for (const id of safe.refs) cited.add(id);
+    }
+    const current = checkedBlock(tail, sources, needsRefs);
+    const refs = [...cited];
+    if (current) for (const id of current.refs) if (!cited.has(id)) refs.push(id);
+    result = { text: current ? complete + (complete ? '\n\n' : '') + current.text : complete, refs };
+    return result;
+  };
+}
+
+export function readGroundedStream(raw: string, sources: Source[], needsRefs: boolean) {
+  return createGroundedReader(sources, needsRefs)(raw);
 }

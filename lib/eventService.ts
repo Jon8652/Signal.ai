@@ -35,29 +35,31 @@ async function secJson(url: string, settings: Settings, signal: AbortSignal) {
   return JSON.parse(await request(url, { signal, headers: secHeaders(settings) }, 8000));
 }
 type Tickers = { symbols: Record<string, string>; companies: Record<string, string | null> };
-let directory: Promise<Tickers> | undefined;
-async function secDirectory(settings: Settings, signal: AbortSignal) {
-  if (directory) return directory;
-  directory = (async () => {
-    const key = prefix + 'sec-issuer-directory', cached = JSON.parse(await AsyncStorage.getItem(key) || 'null');
-    if (cached && Date.now() - cached.at < 14 * DAY) return cached.map as Tickers;
-    try {
-      const raw = await secJson('https://www.sec.gov/files/company_tickers.json', settings, signal);
-      const map: Tickers = { symbols: Object.create(null), companies: Object.create(null) };
-      for (const row of Object.values(raw) as { ticker: string; title: string; cik_str: number }[]) {
-        if (typeof row.ticker !== 'string' || !Number.isInteger(row.cik_str)) continue;
-        const cik = String(row.cik_str);
-        map.symbols[row.ticker] = cik;
-        if (typeof row.title !== 'string') continue;
-        const name = issuerName(row.title);
-        if (name) map.companies[name] = name in map.companies && map.companies[name] !== cik ? null : cik;
-      }
-      if (!Object.keys(map.symbols).length) throw Error('Ticker directory unavailable.');
-      await AsyncStorage.setItem(key, JSON.stringify({ at: Date.now(), map }));
-      return map;
-    } catch (e) { if (cached) return cached.map as Tickers; throw e; }
-  })().finally(() => { directory = undefined; });
-  return directory;
+async function secDirectory(settings: Settings, signal: AbortSignal): Promise<Tickers> {
+  const key = prefix + 'sec-issuer-directory';
+  const saved = await AsyncStorage.getItem(key);
+  checkActive(signal);
+  const cached = saved && JSON.parse(saved);
+  if (cached && Date.now() - cached.at < 14 * DAY) return cached.map;
+  try {
+    const raw = await secJson('https://www.sec.gov/files/company_tickers.json', settings, signal);
+    const map: Tickers = { symbols: Object.create(null), companies: Object.create(null) };
+    for (const row of Object.values(raw) as { ticker: string; title: string; cik_str: number }[]) {
+      if (typeof row.ticker !== 'string' || !Number.isInteger(row.cik_str)) continue;
+      const cik = String(row.cik_str);
+      map.symbols[row.ticker] = cik;
+      if (typeof row.title !== 'string') continue;
+      const name = issuerName(row.title);
+      if (name) map.companies[name] = name in map.companies && map.companies[name] !== cik ? null : cik;
+    }
+    if (!Object.keys(map.symbols).length) throw Error('Ticker directory unavailable.');
+    await AsyncStorage.setItem(key, JSON.stringify({ at: Date.now(), map }));
+    return map;
+  } catch (e) {
+    checkActive(signal);
+    if (cached) return cached.map;
+    throw e;
+  }
 }
 async function discoverWebsite(item: Instrument, signal: AbortSignal) {
   // Match an entity's exchange statement and its ticker qualifier before trusting its official site.
@@ -116,7 +118,7 @@ async function readCalendarText(html: string, url: string, settings: Settings, k
 }
 
 async function fetchIssuer(item: Instrument, settings: Settings, key: string, old: IssuerEvents | undefined, signal: AbortSignal,
-  checkpoint: (record: IssuerEvents) => Promise<void>) {
+  checkpoint: (record: IssuerEvents) => Promise<void>, directory: () => Promise<Tickers>) {
   const now = Date.now(), issuer = issuerFor(item), rows: CompanyEvent[] = [];
   let ir = issuer.ir || (old?.discoveryVersion === 1 ? old.ir : undefined), partial = false, successes = 0;
   let corporateSite: string | undefined, secReport: CompanyEvent | undefined, irUnavailable = false;
@@ -142,7 +144,9 @@ async function fetchIssuer(item: Instrument, settings: Settings, key: string, ol
     try {
       let cik = issuer.cik;
       if (!cik) {
-        const dir = await secDirectory(settings, signal);
+        checkActive(signal);
+        const dir = await directory();
+        checkActive(signal);
         cik = (usQuoteVenue(item.exchange) ? dir.symbols[item.symbol.replace('.', '-')] : undefined) ||
           dir.companies[issuerName(item.name)] || undefined;
       }
@@ -267,6 +271,13 @@ async function refreshDue(items: Instrument[], settings: Settings, key: string, 
       Date.now() - saved.checked >= (saved.incomplete ? 30 * 60000 : 3 * 3600000);
   }).sort((a, b) => (previous[a.symbol]?.checked || 0) - (previous[b.symbol]?.checked || 0) ||
     Number(!!issuerFor(b).hk) - Number(!!issuerFor(a).hk));
+  // Share the parsed directory across all lookup batches, and release it when this
+  // refresh finishes. A cancelled parent never supplies data to a later refresh.
+  let directory: Promise<Tickers> | undefined;
+  const getDirectory = () => directory ??= secDirectory(settings, parent).catch(error => {
+    directory = undefined;
+    throw error;
+  });
   await mapLimit(due, 3, async item => {
     if (parent.aborted) return;
     const old = previous[item.symbol];
@@ -278,7 +289,7 @@ async function refreshDue(items: Instrument[], settings: Settings, key: string, 
       for (const changed of listeners) changed(item.symbol, record);
     };
     try {
-      await save(await fetchIssuer(item, settings, key, old, job.signal, save));
+      await save(await fetchIssuer(item, settings, key, old, job.signal, save, getDirectory));
     } catch { /* Interrupted work leaves the last completed issuer check intact. */ }
     finally { job.dispose(); }
   });

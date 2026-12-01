@@ -2,26 +2,19 @@ import type { Instrument, Listing, Quote } from './domain';
 import { publishedClose, matchesYahooListing, price, quoteSessionDay, usQuoteVenue, yahooSymbol } from './quotes.ts';
 import { mapLimit, parseResponse, request } from './http.ts';
 import { readYahooQuotePage as fetchQuoteHtml } from './yahooQuotePage.ts';
+import { marketClock } from './marketClock.ts';
 
 type Extended = NonNullable<Quote['extended']>;
 type Raw = Record<string, unknown>;
-const eastern = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'America/New_York', weekday: 'short', month: '2-digit', day: '2-digit', year: 'numeric',
-  hourCycle: 'h23', hour: '2-digit', minute: '2-digit',
-});
-function easternClock(time: number) {
-  const p = Object.fromEntries(eastern.formatToParts(time).map((part) => [part.type, part.value]));
-  return { date: p.year + '-' + p.month + '-' + p.day, minute: (Number(p.hour) % 24) * 60 + Number(p.minute), weekday: p.weekday };
-}
 export function overnightDay(now: number) {
-  const clock = easternClock(now);
+  const clock = marketClock(now, 'America/New_York');
   const date = new Date(clock.date + 'T12:00:00Z');
   if (clock.minute >= 16 * 60) date.setUTCDate(date.getUTCDate() + 1);
   while ([0, 6].includes(date.getUTCDay())) date.setUTCDate(date.getUTCDate() + 1);
   return date.toISOString().slice(0, 10);
 }
 function sessionAt(time: number) {
-  const { date, minute, weekday: dow } = easternClock(time);
+  const { date, minute, weekday: dow } = marketClock(time, 'America/New_York');
   const weekday = dow !== 'Sun' && dow !== 'Sat';
   if (minute >= 20 * 60 && !['Fri', 'Sat'].includes(dow)) {
     const next = new Date(Date.parse(date + 'T12:00:00Z') + 86400000).toISOString().slice(0, 10);
@@ -209,12 +202,12 @@ export async function addExtendedQuotes(items: (Listing | Instrument)[], quotes:
     } catch { /* The public publisher page is an independent source. */ }
   }
   const liveMissing = new Set(selected.filter((i) => now - (quotes[i.symbol].extended?.at ?? 0) > 15 * 60000).map((i) => i.symbol));
-  const nightHasEnded = active?.session !== 'Overnight' && easternClock(now).date === day;
+  const nightHasEnded = active?.session !== 'Overnight' && marketClock(now, 'America/New_York').date === day;
   function needsCompletedNight(item: Listing) {
     if (!quotes[item.symbol] || !held.has(item.symbol) || !eligible(item) || !nightHasEnded) return false;
     const checked = quotes[item.symbol].overnight?.checked;
     if (!checked) return true;
-    const when = easternClock(checked);
+    const when = marketClock(checked, 'America/New_York');
     return when.date !== day || when.minute < 4 * 60;
   }
   const remaining = items.filter((item) => liveMissing.has(item.symbol) || needsCompletedNight(item));

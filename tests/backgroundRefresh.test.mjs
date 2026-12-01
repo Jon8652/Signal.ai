@@ -78,6 +78,26 @@ test('a background pass saves quotes and news, uses Qwen for news only and saves
   assert.equal(data.news.length, 2, 'pull to refresh always runs the full news path');
 });
 
+test('equivalent quote batches keep one UI update and a distinct final fallback is still delivered', async () => {
+  const { input, data, api } = fixture();
+  await foreground(input);
+  const cachedNewsCalls = data.news.length;
+  for (const fallback of [false, true]) {
+    const snapshots = [];
+    api.getQuotes = async (_items, previous, _keys, _settings, onQuotes) => {
+      onQuotes({ ...previous });
+      const mid = { META: { ...previous.META, at: Date.now(), price: 105 } };
+      onQuotes({ ...mid });
+      return fallback ? { META: { ...mid.META, price: 106 } } : { ...mid };
+    };
+    await foreground(input, false, { onSnapshot: s => snapshots.push(s) });
+    assert.deepEqual(snapshots.slice(1).map(s => s.quotes.META.price), fallback ? [105, 106] : [105]);
+    assert.equal(data.snapshot.quotes.META.price, fallback ? 106 : 105);
+    assert.ok(snapshots.every(s => s.history === snapshots[0].history));
+  }
+  assert.equal(data.news.length, cachedNewsCalls);
+});
+
 test('changed listings, changed topics and a past-hour background brief prompt a fresh query', async () => {
   for (const change of ['listing', 'topics', 'age']) {
     const { input, data } = fixture();

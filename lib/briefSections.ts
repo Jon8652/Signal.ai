@@ -29,10 +29,16 @@ export function briefSections(brief: Brief, symbols: string[]) {
   const broad = brief.newsMode === 'normal' || brief.newsMode === 'flexible';
   const freshMarket = storyTracker();
   for (const insight of brief.insights || []) freshMarket(insight.article);
+  const bySymbol = new Map<string, Story[]>();
+  for (const story of brief.stories) {
+    const section = bySymbol.get(story.symbol);
+    if (section) section.push(story);
+    else bySymbol.set(story.symbol, [story]);
+  }
   const seen = new Set<string>();
   return symbols.map((symbol) => {
     const limit = symbol === 'Market' ? 4 : 2;
-    const section = brief.stories.filter((story) => story.symbol === symbol);
+    const section = bySymbol.get(symbol) ?? [];
     if (broad) section.sort((a, b) => b.published - a.published);
     const stories = symbol === 'Market' ? section.filter(freshMarket) : section;
     let preview: Story[];

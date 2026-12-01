@@ -3,7 +3,7 @@ import { portfolioSummary, changeText } from './portfolio.ts';
 import { weightText } from './treemap.ts';
 import { publisherUrl, recentArticle, type ArticleDetail } from './openNews.ts';
 import { companyIdentity } from './companyNews.ts';
-import { readGroundedStream, uncheckedFigure } from './groundedStream.ts';
+import { createGroundedReader, readGroundedStream, uncheckedFigure } from './groundedStream.ts';
 import { visibleExtended } from './extendedQuotes.ts';
 import { sameQuoteVenue } from './quotes.ts';
 import { collectChatSources, type ChatSource, type SourceFact } from './chatSources.ts';
@@ -364,11 +364,10 @@ export async function answerQuestion(request: ChatRequest, history: ChatTurn[], 
       ? 'Start EACH paragraph with its evidence IDs in double square brackets, for example [[0,2]] **Market direction** followed by the explanation. Place the marker before any Markdown heading or bullet. Separate paragraphs with a blank line. '
       : 'For this general explanation you may omit evidence IDs. ';
     const prompt = instructions + 'Respond in plain Markdown. ' + format + 'The app collects sources from these IDs.\n' + input;
-    let raw = '';
+    const append = createGroundedReader(evidence, grounded);
     let refKey = '';
     let sources: ChatSource[] = [];
-    const render = (body: string) => {
-      const result = readGroundedStream(body, evidence, grounded);
+    const render = (result: ReturnType<typeof append>) => {
       const nextKey = result.refs.join(',');
       const changed = refKey !== nextKey;
       if (changed) {
@@ -380,12 +379,9 @@ export async function answerQuestion(request: ChatRequest, history: ChatTurn[], 
       cited = result.refs;
     };
     if (prefix) onPartial(notice);
-    const full = await services.stream(prompt, (delta) => {
-      if (raw.length >= 18000) return;
-      raw += delta;
-      render(raw);
-    }).catch((error) => { if (!portfolio) throw error; return ''; });
-    render(full);
+    const full = await services.stream(prompt, (delta) => render(append(delta)))
+      .catch((error) => { if (!portfolio) throw error; return ''; });
+    render(readGroundedStream(full, evidence, grounded));
   } else {
     const result = record(await services.ask(instructions + 'Return JSON {"paragraphs":[{"text":"paragraph","refs":[0]}]}.\n' + input)
       .catch((error) => { if (!portfolio) throw error; return {}; }));

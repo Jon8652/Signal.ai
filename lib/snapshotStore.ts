@@ -16,6 +16,7 @@ export function createSnapshotStore(storage: Storage, prefix: string, recover: (
   const key = (brief: Brief) => rowPrefix + (brief.newsMode ?? 'strict') + '/' + brief.day;
   let index: Index | undefined;
   let loading: Promise<void> | undefined;
+  let lastView: Snapshot | undefined;
   const stored = new Map<string, Brief>();
   let legacy = false;
   let sweep = true;
@@ -60,7 +61,12 @@ export function createSnapshotStore(storage: Storage, prefix: string, recover: (
         stored.set(id, JSON.parse(value) as Brief);
       }
     }
-    return { ...rest, history: ids.map((id) => stored.get(id)!) };
+    const previous = lastView?.history;
+    const history = previous && ids.length === previous.length && ids.every((id, i) => stored.get(id) === previous[i])
+      ? previous : ids.map(id => stored.get(id)!);
+    if (lastView?.history === history && lastView.quotes === rest.quotes && lastView.completedBrief === rest.completedBrief) return lastView;
+    lastView = { ...rest, history };
+    return lastView;
   }
   async function save(snapshot: Snapshot, mode?: NewsMode) {
     const active = await current();
@@ -72,13 +78,17 @@ export function createSnapshotStore(storage: Storage, prefix: string, recover: (
     const briefs = mode ? [...new Set([...entries.keys(), ...active.briefs.filter((id) => id.startsWith(modePrefix))])]
       .slice(0, 30).concat(active.briefs.filter((id) => !id.startsWith(modePrefix))) : [...entries.keys()];
     const next: Index = { ...rest, version: 2, briefs };
-    const rows: [string, string][] = [[indexKey, JSON.stringify(next)]];
+    const rows: [string, string][] = [];
+    if (legacy || active.quotes !== next.quotes || active.completedBrief !== next.completedBrief ||
+        briefs.length !== active.briefs.length || briefs.some((id, i) => id !== active.briefs[i]))
+      rows.push([indexKey, JSON.stringify(next)]);
     for (const id of briefs) {
       const brief = entries.get(id);
       if (legacy || (brief && stored.get(id) !== brief)) rows.push([id, JSON.stringify(brief ?? stored.get(id))]);
     }
-    await storage.multiSet(rows);
+    if (rows.length) await storage.multiSet(rows);
     index = next;
+    lastView = snapshot;
     legacy = false;
     for (const [id, brief] of entries) stored.set(id, brief);
     const keep = new Set(briefs);
