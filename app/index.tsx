@@ -13,6 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSignal } from '../hooks/useSignal';
 import { useDailySchedule } from '../hooks/useDailySchedule';
+import { useCloseRecap } from '../hooks/useCloseRecap';
 import { InstrumentEditor } from '../components/InstrumentEditor';
 import { BriefView, Positions } from '../components/MarketViews';
 import { StockDetail } from '../components/StockDetail';
@@ -27,7 +28,7 @@ import { upsertInstrument } from '../lib/portfolio';
 
 const tabs = ['Brief', 'Portfolio', 'Watchlist', 'Chat', 'Settings'] as const;
 type Tab = (typeof tabs)[number];
-type ChatIntent = { article: Story } | { stock: Instrument };
+type ChatIntent = { article: Story } | { stock: Instrument } | { closeDay: string };
 const dataTabs = ['Brief', 'Portfolio', 'Watchlist'] as const;
 
 // Keep each visited list at its original size and scroll offset. Only the visible
@@ -47,7 +48,8 @@ function ChatSession({ visible, intent, items, snapshot, settings, keys, onSetup
     if (!intent || handled.current === intent) return;
     handled.current = intent;
     if ('article' in intent) chat.discuss(intent.article);
-    else void chat.analyze(intent.stock);
+    else if ('stock' in intent) void chat.analyze(intent.stock);
+    else void chat.openClose(intent.closeDay);
   }, [intent, chat]);
   return visible ? <MarketChat chat={chat} connected={!!keys.qwen && !!settings.model} onSetup={onSetup} /> : null;
 }
@@ -67,6 +69,10 @@ export default function Home() {
     [detailKind, setDetailKind] = useState<'Portfolio' | 'Watchlist'>('Portfolio');
   const { items, snapshot, settings, keys, used } = model;
   const schedule = useDailySchedule(ready, settings.dailyRefresh);
+  const openRecap = useCallback((closeDay: string) => {
+    edit(null); select(''); setIntent({ closeDay }); go('Chat');
+  }, [go]);
+  useCloseRecap(ready, !!settings.closeAlerts, openRecap);
   const discuss = useCallback((story: Story) => {
     setIntent({ article: story });
     select('');
@@ -141,7 +147,7 @@ export default function Home() {
             importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}>
             <TabContents visible={visible}>
               {name === 'Brief' && ready ? (
-                <BriefView snapshot={snapshot} items={items} hasAi={!!keys.qwen && !!settings.model}
+                <BriefView key={restores} active={visible && !selected && !editor} snapshot={snapshot} items={items} hasAi={!!keys.qwen && !!settings.model}
                   eventSettings={settings} eventKey={keys.qwen} onSetup={setup} onDiscuss={discuss} notice={notice} onRefresh={refresh} />
               ) : ready && name !== 'Brief' ? (
                 <Positions key={restores} items={items} quotes={snapshot.quotes} holding={name === 'Portfolio'}

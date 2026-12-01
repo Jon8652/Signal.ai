@@ -1,12 +1,14 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { answerQuestion, lookupChatQuotes, type ChatRequest, type ChatServices, type ChatTurn } from '../lib/assistant';
 import { complete, streamChat } from '../lib/aiClient';
-import type { ChatSource } from '../lib/chatSources';
+import { pageKey, type ChatSource } from '../lib/chatSources';
+import { markPageRead } from '../lib/personalBrief';
 import { fetchListings, getQuotes } from '../lib/marketData';
 import { findAlternativeCoverage, getBrief, readNewsArticle } from '../lib/news';
 import { getStockPerformance } from '../lib/stockPerformance';
 import { loadPortfolioIndustries } from '../lib/storage';
 import type { Instrument, Keys, Settings, Snapshot, Story } from '../lib/domain';
+import { dailyRefreshModule } from '../lib/dailySchedule';
 
 export function useMarketChat(items: Instrument[], snapshot: Snapshot, settings: Settings, keys: Keys, services?: ChatServices) {
   const [turns, setTurns] = useState<(ChatTurn & { id: number })[]>([]);
@@ -53,9 +55,14 @@ export function useMarketChat(items: Instrument[], snapshot: Snapshot, settings:
     invalidate();
     return submit({ question: 'Analyze ' + stock.name + ' (' + stock.symbol + '): recent news and today’s, weekly and year-to-date performance.', stock });
   }
+  function openClose(day: string) {
+    invalidate();
+    return submit({ mode: 'market', question: 'Summarize the US trading day · ' + day, closeDay: day });
+  }
   async function submit(preset?: ChatRequest) {
     const request = preset ?? { question: draft.trim(), article };
     if (active.current || !request.question.trim()) return;
+    if (request.article) markPageRead(request.article);
     const ticket = ++generation.current;
     const abort = new AbortController();
     controller.current = abort;
@@ -63,7 +70,13 @@ export function useMarketChat(items: Instrument[], snapshot: Snapshot, settings:
     setError(''); setFailed(undefined); setPartial(''); setPartialSources([]); setPending(request.question);
     if (request !== failed) { setDraft(''); attach(undefined); }
     try {
-      const turn = await answerQuestion(request, turns, items, snapshot.history[0], services ?? {
+      let turn: ChatTurn;
+      if (request.mode === 'market' && dailyRefreshModule && !services) {
+        setPhase('Checking the US market close…');
+        const { usCloseTurn } = await import('../lib/closeRecapService');
+        turn = await usCloseTurn(request.question, request.closeDay, items, settings, snapshot, keys.qwen, abort.signal,
+          (text) => { if (generation.current === ticket) setPartial(text); });
+      } else turn = await answerQuestion(request, turns, items, snapshot.history[0], services ?? {
         newsMode: settings.newsMode,
         ask: (prompt) => complete(settings, keys.qwen, prompt),
         stream: (prompt, onDelta) => streamChat(settings, keys.qwen, prompt, onDelta, abort.signal),
@@ -81,7 +94,16 @@ export function useMarketChat(items: Instrument[], snapshot: Snapshot, settings:
         setPartial(text);
         if (sources) setPartialSources(sources);
       });
-      if (generation.current === ticket) setTurns((old) => [...old, { ...turn, id: ticket }].slice(-24));
+      if (generation.current === ticket) {
+        if (turn.article) markPageRead(turn.article);
+        if (request.stock) {
+          const cited = new Set(turn.sources.map(source => pageKey(source.url)));
+          for (const story of snapshot.history[0]?.stories || []) {
+            if (story.symbol === request.stock.symbol && cited.has(pageKey(story.url))) markPageRead(story);
+          }
+        }
+        setTurns((old) => [...old, { ...turn, id: ticket }].slice(-24));
+      }
     } catch (e) {
       if (generation.current === ticket) {
         setError(e instanceof Error ? e.message : 'Chat could not complete this request.');
@@ -94,5 +116,5 @@ export function useMarketChat(items: Instrument[], snapshot: Snapshot, settings:
     }
   }
   return { turns, draft, setDraft, article, attach, pending, pendingId: generation.current, partial, partialSources, phase, error, retry: () => failed && submit(failed),
-    submit, discuss, analyze, clear };
+    submit, discuss, analyze, openClose, clear };
 }

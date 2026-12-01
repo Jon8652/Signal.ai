@@ -5,6 +5,7 @@ import ArrowUpRight from 'lucide-react-native/dist/esm/icons/arrow-up-right.js';
 import ChevronRight from 'lucide-react-native/dist/esm/icons/chevron-right.js';
 import X from 'lucide-react-native/dist/esm/icons/x.js';
 import type { ChatSource } from '../lib/chatSources';
+import { markPageRead } from '../lib/personalBrief';
 import { themedStyles, useAppTheme } from './ui';
 
 const markColors = ['#28584C', '#48627C', '#795740'];
@@ -54,8 +55,9 @@ export const SourceSheet = memo(function SourceSheet({ sources, onClose }: { sou
           {sources.map((source) => {
             const date = source.at ? new Date(source.at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '';
             const meta = [source.publisher, date, source.access].filter(Boolean).join(' · ');
-            const link = Platform.OS === 'web' ? { href: source.url, hrefAttrs: { target: '_blank', rel: 'noopener noreferrer' } } :
-              { onPress: () => void Linking.openURL(source.url).catch(() => Alert.alert('Could not open source', source.url)) };
+            const read = () => markPageRead(source);
+            const link = Platform.OS === 'web' ? { href: source.url, hrefAttrs: { target: '_blank', rel: 'noopener noreferrer' }, onPress: read } :
+              { onPress: () => void Linking.openURL(source.url).then(read).catch(() => Alert.alert('Could not open source', source.url)) };
             return <Pressable key={source.url} accessibilityRole="link" accessibilityLabel={source.title + ', ' + meta}
               {...link} style={({ pressed }) => [styles.result, pressed && { backgroundColor: color.mint }]}>
               <View style={s.between}>

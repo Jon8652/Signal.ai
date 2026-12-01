@@ -8,7 +8,11 @@ try {
     if (-not $env:ANDROID_HOME) { throw 'Set ANDROID_HOME to the Android SDK directory.' }
     $env:NODE_ENV = 'production'
     $env:EXPO_NO_TELEMETRY = '1'
-    if (-not (Test-Path 'android/gradlew.bat')) {
+    $app = (Get-Content -Raw -Encoding utf8 app.json | ConvertFrom-Json).expo
+    $nativeGradle = if (Test-Path 'android/app/build.gradle') { Get-Content -Raw 'android/app/build.gradle' } else { '' }
+    $codePattern = '(?m)^\s*versionCode\s+' + [regex]::Escape([string]$app.android.versionCode) + '\s*$'
+    $namePattern = '(?m)^\s*versionName\s+"' + [regex]::Escape($app.version) + '"\s*$'
+    if (-not (Test-Path 'android/gradlew.bat') -or $nativeGradle -notmatch $codePattern -or $nativeGradle -notmatch $namePattern) {
         & npx.cmd expo prebuild --platform android --no-install
         if ($LASTEXITCODE) { throw 'Android prebuild failed.' }
     }
@@ -41,6 +45,9 @@ try {
     if ($LASTEXITCODE) { throw 'APK signing failed.' }
     & $signer verify --verbose --print-certs $apk
     if ($LASTEXITCODE) { throw 'APK verification failed.' }
+    $badging = & (Join-Path $env:ANDROID_HOME 'build-tools/36.0.0/aapt.exe') dump badging $apk
+    $identity = "package: name='$($app.android.package)' versionCode='$($app.android.versionCode)' versionName='$($app.version)'"
+    if ($LASTEXITCODE -or -not ($badging -like "$identity*")) { throw 'Signed APK package or version differs from app.json.' }
     Get-FileHash -Algorithm SHA256 -LiteralPath $apk
 } finally {
     Remove-Item Env:SIGNAL_SIGNING_PASS -ErrorAction SilentlyContinue

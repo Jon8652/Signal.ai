@@ -3,6 +3,7 @@ import { Text, View } from 'react-native';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import { localDay } from '../lib/domain';
 import { parseBackup, serializeBackup, type PersonalData } from '../lib/backup';
+import { loadPerformanceHistory } from '../lib/storage';
 import { Button, Card, Field, errorText, useAppTheme } from './ui';
 
 type Files = {
@@ -31,7 +32,7 @@ export function BackupCard({ data, onRestore }: { data: PersonalData; onRestore:
       if (!password) throw Error('Enter the backup passphrase.');
       if (writing && (password.length < 10 || password !== confirmation))
         throw Error('Enter matching passphrases of at least 10 characters.');
-      const contents = writing ? serializeBackup(data) : undefined;
+      const contents = writing ? serializeBackup({ ...data, performance: await loadPerformanceHistory() }) : undefined;
       const uri = await files.chooseDocument(writing, 'Signal.ai-' + localDay() + '.signalbackup');
       if (!uri) return;
       if (contents !== undefined) {
@@ -46,7 +47,7 @@ export function BackupCard({ data, onRestore }: { data: PersonalData; onRestore:
   return <Card>
     <Text style={s.sub}>Backup and restore</Text>
     {!mode ? <>
-      <Text style={s.small}>Save your holdings, average costs, watchlist and preferences in an encrypted file. API keys stay on this phone.</Text>
+      <Text style={s.small}>Save your holdings, average costs, performance history, watchlist and preferences in an encrypted file. API keys stay on this phone.</Text>
       <Button secondary label="Export encrypted backup" onPress={() => { say(''); setMode('export'); }} />
       <Button secondary label="Import information" onPress={() => { say(''); setMode('import'); }} />
     </> : <View style={{ gap: 10 }}>

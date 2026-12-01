@@ -180,7 +180,7 @@ test('an attached restricted story and a pasted link use public preview only', a
 test('market session uses fresh ETF lookup and news even for an empty portfolio; concepts allow direct answers', async () => {
   const { services, trace } = setup({ mode: 'learn', symbols: [] }, { paragraphs: [{ text: 'Diversification spreads exposure across investments.', refs: [] }] });
   await answerQuestion({ question: 'Trading day?', mode: 'market' }, [], [], undefined, services);
-  assert.deepEqual(trace[0], ['discover', ['SPY', 'QQQ', 'VGK']]);
+  assert.deepEqual(trace[0], ['discover', ['SPY', 'QQQ', 'DIA']]);
   assert.ok(trace.some(([type]) => type === 'news'));
   const reply = await answerQuestion({ question: 'Explain diversification' }, [], [], undefined, services);
   assert.match(reply.answer, /spreads exposure/);

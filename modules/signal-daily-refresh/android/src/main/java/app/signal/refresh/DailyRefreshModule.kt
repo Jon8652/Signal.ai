@@ -21,11 +21,38 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class DailyRefreshModule : Module() {
+  private var pendingCloseDay: String? = null
   private val context: Context
     get() = requireNotNull(appContext.reactContext).applicationContext
 
   override fun definition() = ModuleDefinition {
     Name("SignalDailyRefresh")
+
+    OnNewIntent { intent ->
+      intent.getStringExtra(CloseNotification.EXTRA)?.let { day ->
+        pendingCloseDay = day
+        intent.removeExtra(CloseNotification.EXTRA)
+        (appContext.reactContext as? ReactContext)?.emitDeviceEvent("SignalCloseOpened", null)
+      }
+    }
+    Function("takeCloseOpen") {
+      val intent = appContext.currentActivity?.intent
+      val day = pendingCloseDay ?: intent?.getStringExtra(CloseNotification.EXTRA)
+      intent?.removeExtra(CloseNotification.EXTRA)
+      pendingCloseDay = null
+      day
+    }
+    Function("canNotify") { CloseNotification.allowed(context) }
+    AsyncFunction("setCloseEnabled") Coroutine { enabled: Boolean ->
+      withContext(Dispatchers.IO) { CloseNotification.enable(context, enabled) }
+    }
+    Function("lastCloseSession") {
+      val session = UsMarketCalendar.latest(System.currentTimeMillis())
+      mapOf("day" to session.day, "previous" to session.previous, "closeAt" to session.closeAt)
+    }
+    Function("showCloseNotification") { token: String, day: String, body: String ->
+      DailyRefreshWorker.isActiveRun(token) && CloseNotification.show(context, day, body)
+    }
 
     AsyncFunction("setEnabled") Coroutine { enabled: Boolean ->
       withContext(Dispatchers.IO) {

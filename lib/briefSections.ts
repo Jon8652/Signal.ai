@@ -1,14 +1,18 @@
 import type { Brief, Story } from './domain';
 import { pageKey } from './chatSources.ts';
 
+export function headlineKey(story: Pick<Story, 'title' | 'publisher'>) {
+  const clean = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[\s\p{P}]+/gu, ' ').trim();
+  const publishers = (story.publisher || '').split(/\s+via\s+/i).map(clean);
+  const parts = story.title.split(/\s+[–—|-]\s+|\s*\|\s*/);
+  while (parts.length > 1 && publishers.includes(clean(parts[parts.length - 1]))) parts.pop();
+  return clean(parts.join(' '));
+}
+
 function storyTracker() {
   const pages = new Set<string>(), headlines = new Set<string>();
-  const clean = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[\s\p{P}]+/gu, ' ').trim();
   return (story: Story) => {
-    const publishers = (story.publisher || '').split(/\s+via\s+/i).map(clean);
-    const parts = story.title.split(/\s+[–—|-]\s+|\s*\|\s*/);
-    while (parts.length > 1 && publishers.includes(clean(parts[parts.length - 1]))) parts.pop();
-    const headline = clean(parts.join(' ')), page = pageKey(story.url);
+    const headline = headlineKey(story), page = pageKey(story.url);
     const fresh = !(page && pages.has(page)) && !headlines.has(headline);
     if (page) pages.add(page);
     headlines.add(headline);

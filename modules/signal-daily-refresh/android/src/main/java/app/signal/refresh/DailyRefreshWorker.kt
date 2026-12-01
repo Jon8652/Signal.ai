@@ -21,6 +21,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 class DailyRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
   override suspend fun doWork(): Result {
+    val day = inputData.getString("day")
+    if (day != null) {
+      // Each session schedules its successor independently of this session's data or JS runtime.
+      withContext(Dispatchers.IO) { CloseNotification.schedule(applicationContext, day) }
+      if (UsMarketCalendar.latest(System.currentTimeMillis()).day < day) return Result.retry()
+      if (!CloseNotification.due(applicationContext, day)) return Result.success()
+    }
     val token = UUID.randomUUID().toString()
     val finished = CompletableDeferred<Boolean>()
     active[token] = finished
@@ -31,9 +38,12 @@ class DailyRefreshWorker(context: Context, params: WorkerParameters) : Coroutine
           // Share the UI's runtime, even if the user opens Signal during a cold background start.
           val context = getReactContext()
           react = context
-          val data = Arguments.createMap().apply { putString("token", token) }
+          val data = Arguments.createMap().apply {
+            putString("token", token)
+            if (day != null) putString("day", day)
+          }
           HeadlessJsTaskContext.getInstance(context).startTask(
-            HeadlessJsTaskConfig("signal.daily-refresh", data, TIME_LIMIT_MS, true)
+            HeadlessJsTaskConfig(if (day != null) CloseNotification.TASK else "signal.daily-refresh", data, TIME_LIMIT_MS, true)
           )
         }
         finished.await()
@@ -53,7 +63,7 @@ class DailyRefreshWorker(context: Context, params: WorkerParameters) : Coroutine
     }
     // A transient outage can get one battery/network-constrained retry. Periodic work
     // resumes its daily cadence after a completed iteration, including a failed retry.
-    return if (succeeded || runAttemptCount >= 1) Result.success() else Result.retry()
+    return if (succeeded || runAttemptCount >= (if (day == null) 1 else 3)) Result.success() else Result.retry()
   }
 
   // This app uses RN's bridge architecture (newArchEnabled=false). All access to the

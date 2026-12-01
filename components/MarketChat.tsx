@@ -9,7 +9,7 @@ import { Button, Card, themedStyles, useAppTheme } from './ui';
 type State = ReturnType<typeof useMarketChat>;
 const starters = [
   { question: 'Analyze my portfolio', mode: 'portfolio' },
-  { question: 'Summarize the trading day', mode: 'market' },
+  { question: 'Summarize the US trading day', mode: 'market' },
 ] as const;
 
 export function MarketChat({ chat, connected, onSetup }: { chat: State; connected: boolean; onSetup: () => void }) {

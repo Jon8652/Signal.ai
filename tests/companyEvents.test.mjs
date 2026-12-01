@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { eventDate, dateLabel } from '../lib/eventDates.ts';
 import { alibabaRelease,calendarHtml,hkAnnouncements,secFilings,issuerFor,inWindow,latestEarnings,relevantEvents } from '../lib/issuerEvents.ts';
-import { summaryFromEvidence } from '../lib/resultEvidence.ts';
+import { comparisonsFromEvidence, summaryFromEvidence } from '../lib/resultEvidence.ts';
 
 const now=Date.parse('2026-12-01T12:00:00Z');
 test('known issuers resolve without a model or SEC email and can still be overridden', () => {
@@ -91,4 +91,21 @@ test('summaries require source text per metric and suppress unsupported figures'
     margins:{text:'Margin reached 91%.',quote},guidance:null},quote,'https://issuer.test/filing');
   assert.equal(result.revenue,'Quarterly revenue reached RMB 8.2 billion.'); assert.equal(result.margins,undefined);
   assert.throws(()=>summaryFromEvidence({revenue:{text:'Wrong',quote:'An invented quotation.'},guidance:null,margins:null},quote,'x'));
+});
+
+test('earnings comparisons require the fiscal quarter, sourced figures and a matching time horizon', () => {
+  const now='Three months ended September 28, 2025', past='Quarter ended June 29, 2025';
+  const revenue='Revenue was $12 billion, up 20% year over year.', old='Revenue was $11 billion.';
+  const docs=[{url:'https://issuer.test/current',text:now+'. '+revenue},{url:'https://issuer.test/prior',text:past+'. '+old}];
+  const comparison={text:'Revenue rose from $11 billion to $12 billion.',evidence:[{quote:revenue,source:0},{quote:old,source:1}]};
+  const raw={currentQuarter:{source:0,date:'September 28, 2025',quote:now},
+    previousQuarter:{quarter:{source:1,date:'June 29, 2025',quote:past},revenue:comparison},
+    yearAgo:{revenue:{text:'Revenue grew 20% year over year.',evidence:[{source:0,quote:revenue}]}}};
+  const result=comparisonsFromEvidence(raw,docs);
+  assert.deepEqual(result.previousQuarter.sources,docs.map(d=>d.url));
+  assert.deepEqual(result.yearAgo.sources,[docs[0].url]);
+  assert.equal(result.previousQuarter.revenue,comparison.text);
+  assert.equal(comparisonsFromEvidence({...raw,yearAgo:raw.previousQuarter},docs).yearAgo,undefined);
+  assert.equal(comparisonsFromEvidence({...raw,previousQuarter:{...raw.previousQuarter,revenue:{...comparison,text:'Revenue grew 90%.'}}},docs).previousQuarter,undefined);
+  assert.deepEqual(comparisonsFromEvidence({...raw,currentQuarter:{source:0,date:'December 31, 2025',quote:'Fiscal year ended December 31, 2025'}},docs),{});
 });

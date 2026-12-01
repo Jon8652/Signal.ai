@@ -19,7 +19,7 @@ const imports = registerHooks({ resolve(spec, ctx, next) {
   if (ctx.parentURL?.includes('/lib/') && spec.startsWith('.') && !spec.endsWith('.ts')) return next(spec + '.ts', ctx);
   return next(spec, ctx);
 }});
-const { refreshIssuerEvents, savedEvents, listenEvents } = await import('../lib/eventService.ts');
+const { refreshIssuerEvents, savedEvents, listenEvents, summarizeEvent } = await import('../lib/eventService.ts');
 imports.deregister();
 
 const stock = (symbol, name, exchange = 'NASDAQ') => ({symbol, name, exchange, currency:'USD', watched:true});
@@ -30,6 +30,45 @@ const item = stock('OPAL','Opal Robotics Inc.');
 const ir = 'https://investors.opalrobotics.example/';
 const prefix = '@signal/personal-v1/events/1/';
 const instant = Date.parse('2026-12-01T18:00:00Z');
+
+test('the earnings action reads matching official reports once, skips unrelated search results and reuses its analysis', async t => {
+  cache.clear();
+  const event = { title:'Opal Robotics Q3 results', day:'2026-11-17', kind:'reported', source:'Issuer release',url:ir+'q3.htm' };
+  const latest='Quarter ended September 30, 2026', older='Quarter ended June 30, 2026';
+  const revenue='Revenue was $12 billion, up 20% year over year.', prior='Revenue was $11 billion.';
+  const currentQuote={date:'September 30, 2026',quote:latest,source:0}, priorQuote={date:'June 30, 2026',quote:older,source:1};
+  const found=[ir+'q2.htm','https://unrelated.example/earnings','https://www.sec.gov/Archives/edgar/data/99/filing.htm'];
+  const requests=[];
+  t.mock.method(globalThis,'fetch',async (url,init)=>{
+    requests.push(url);
+    if (url === event.url || url === found[0]) {
+      const body=url===event.url ? latest+'. '+revenue : older+'. '+prior;
+      return page('<article>'+body+' '+body+' '+body+'</article>');
+    }
+    if (url === config.base+'/responses') {
+      const links=found.map(url=>({url,symbol:item.symbol}));
+      return Response.json({status:'completed',output:[
+        {type:'web_search_call',status:'completed',action:{type:'search',sources:links}},
+        {type:'message',status:'completed',role:'assistant',content:[{type:'output_text',text:JSON.stringify({links})}]},
+      ]});
+    }
+    if (url === config.base+'/chat/completions') {
+      assert.match(init.body,/same fiscal quarter last year/);
+      const answer={revenue:{text:revenue,quote:revenue},margins:null,guidance:null,currentQuarter:currentQuote,
+        previousQuarter:{quarter:priorQuote,revenue:{text:'Revenue rose from $11 billion to $12 billion.',evidence:[{source:0,quote:revenue},{source:1,quote:prior}]}},
+        yearAgo:{revenue:{text:'Revenue grew 20% year over year.',evidence:[{source:0,quote:revenue}]}}};
+      return Response.json({choices:[{message:{content:JSON.stringify(answer)}}]});
+    }
+    throw Error('Unexpected request '+url);
+  });
+  const record={ir,entries:[event],scope:eventScope(item),checked:instant};
+  const result=await summarizeEvent(event,item,record,config,'key');
+  assert.deepEqual(result.comparisons.previousQuarter.sources,[event.url,found[0]]);
+  assert.deepEqual(result.comparisons.yearAgo.sources,[event.url]);
+  assert.deepEqual(requests,[event.url,config.base+'/responses',found[0],config.base+'/chat/completions']);
+  assert.deepEqual(await summarizeEvent(event,item,record,config,'key'),result);
+  assert.equal(requests.length,4);
+});
 
 test('unknown listing reuses its saved Qwen discovery across reloads and replaces last quarter’s report', async t => {
   cache.clear();

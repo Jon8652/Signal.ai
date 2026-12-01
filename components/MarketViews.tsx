@@ -16,7 +16,11 @@ import { OvernightBreakdown } from './OvernightBreakdown';
 import { CompanyEvents } from './CompanyEvents';
 import { briefListings, portfolioSummary } from '../lib/portfolio';
 import { PortfolioCards, type PortfolioCardPreferences } from './PortfolioCards';
+import { PortfolioHistoryCard } from './PortfolioHistoryCard';
 import { briefSections, watchInsights } from '../lib/briefSections';
+import { largestMove, nextUnread } from '../lib/briefActivity';
+import { markPageRead } from '../lib/personalBrief';
+import { useBriefVisit } from '../hooks/useBriefVisit';
 
 export function QuoteLabel({ quote, item, linkExtended = false }: { quote?: Quote; item: Instrument; linkExtended?: boolean }) {
   const { s } = useAppTheme();
@@ -119,6 +123,7 @@ export const Positions = memo(function Positions({
         <Text style={s.title}>{holding ? 'Portfolio' : 'Watchlist'}</Text>
         {!!notice && <Text style={s.small} accessibilityLiveRegion="polite">{notice}</Text>}
         {portfolio && <PortfolioCards portfolio={portfolio} onOpen={onOpen} onOpenOvernight={openOvernight} {...cardPreferences} />}
+        {holding && <PortfolioHistoryCard privateMode={privateMode} active={active} />}
         <View style={s.between}>
           <Text style={s.sub}>
             {holding ? 'Holdings' : 'Watched stocks'} · {rows.length}
@@ -144,7 +149,7 @@ export const Positions = memo(function Positions({
 });
 export function Headline({ story, onDiscuss, expanded = false }: { story: Story; onDiscuss?: (story: Story) => void; expanded?: boolean }) {
   const { s } = useAppTheme();
-  const open = () => Linking.openURL(story.url).catch(() => {});
+  const open = () => Linking.openURL(story.url).then(() => markPageRead(story)).catch(() => {});
   const contents = <>
     <Text style={[s.text, { fontWeight: '600' }]}>{story.title}</Text>
     {!!story.summary && <Text numberOfLines={expanded ? undefined : 3} style={s.small}>{story.summary}</Text>}
@@ -159,13 +164,46 @@ export function Headline({ story, onDiscuss, expanded = false }: { story: Story;
         {expanded && <Pressable accessibilityRole="link" accessibilityLabel={'Open ' + story.title} onPress={open}
           style={{ paddingVertical: 8 }}><Text style={s.link}>Open source ↗</Text></Pressable>}
         {onDiscuss && <Pressable accessibilityRole="button" accessibilityLabel={'Discuss ' + story.title}
-          onPress={() => onDiscuss(story)} style={{ paddingVertical: 8 }}><Text style={s.link}>Discuss in Chat</Text></Pressable>}
+          onPress={() => { markPageRead(story); onDiscuss(story); }} style={{ paddingVertical: 8 }}><Text style={s.link}>Discuss in Chat</Text></Pressable>}
       </View>
     </View>
   );
 }
+function SinceCheckedCard({ active, privateMode, items, snapshot, onDiscuss }: {
+  active: boolean; privateMode: boolean; items: Instrument[]; snapshot: Snapshot; onDiscuss?: (s: Story) => void;
+}) {
+  const { s } = useAppTheme();
+  const visit = useBriefVisit(active, items, snapshot.quotes);
+  const [revealed, setRevealed] = useState(false);
+  useLayoutEffect(() => { if (!visit.viewing || !privateMode) setRevealed(false); }, [visit.viewing, privateMode]);
+  const move = useMemo(() => visit.previous && largestMove(visit.previous, visit.marks), [visit.previous, visit.marks]);
+  const brief = snapshot.history[0];
+  const unread = useMemo(() => visit.read && nextUnread(brief, items, visit.read, Date.now(), visit.previous?.viewedAt),
+    [visit.read, brief, items, visit.previous]);
+  const largest = move?.largest;
+  return <Card>
+    <Text style={s.sub}>Since you last checked</Text>
+    {visit.unavailable ? <Text style={s.small}>Couldn’t access your last visit.</Text> :
+      visit.previous === undefined ? <Text style={s.small}>Loading your last visit…</Text> :
+      !visit.previous ? <Text style={s.small}>Your next visit will show which holding moved the most.</Text> :
+      largest ? <View style={{ gap: 2 }}>
+        <Text style={s.small}>Largest holding move since {labelTime(visit.previous.viewedAt)}</Text>
+        {privateMode && !(revealed && visit.viewing) ?
+          <Pressable accessibilityRole="button" accessibilityLabel={'Reveal ' + largest.symbol + ' change'}
+            onPress={() => setRevealed(true)} style={{ paddingVertical: 5 }}>
+            <Text style={s.link}>{largest.symbol} · Tap to reveal</Text>
+          </Pressable> :
+          <Text style={s.text}>{largest.symbol} · {(largest.dollars.gt(0) ? '+' : '') + priceText(largest.dollars)} ({largest.percent > 0 ? '+' : ''}{largest.percent.toFixed(2)}%)</Text>}
+      </View> : <Text style={s.small}>{move?.comparable ? 'No price change in comparable holdings.' :
+        'Waiting for prices on holdings present at both checks.'}</Text>}
+    {unread ? <View><Text style={s.label}>UNREAD · {unread.symbol}</Text><Headline story={unread} onDiscuss={onDiscuss} /></View> :
+      !!visit.read && <Text style={s.small}>No unread headline from the last 48 hours.</Text>}
+  </Card>;
+}
+
 export const BriefView = memo(function BriefView({
   eventSettings, eventKey = '',
+  active = true,
   snapshot,
   items,
   onSetup,
@@ -177,6 +215,7 @@ export const BriefView = memo(function BriefView({
   snapshot: Snapshot;
   eventSettings?: import('../lib/domain').Settings;
   eventKey?: string;
+  active?: boolean;
   items: Instrument[];
   onSetup: () => void;
   hasAi: boolean;
@@ -206,6 +245,7 @@ export const BriefView = memo(function BriefView({
   const header = (
     <View style={{ gap: s.body.gap }}>
       <Text style={s.title}>Daily brief</Text>
+      <SinceCheckedCard active={active} privateMode={!!eventSettings?.privateMode} items={items} snapshot={snapshot} onDiscuss={onDiscuss} />
       {!!notice && <Text style={s.small} accessibilityLiveRegion="polite">{notice}</Text>}
       {!!deltas.length && (
         <Card>

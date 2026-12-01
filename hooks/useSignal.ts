@@ -105,7 +105,7 @@ export function useSignal() {
     else void run(true);
   };
   const saveItems = async (items: Instrument[]) => {
-    await store.saveInstruments(items);
+    await store.saveInstruments(items, state.current.snapshot.quotes);
     update({ items });
     changed();
   };

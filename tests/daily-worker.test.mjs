@@ -14,6 +14,12 @@ test('the headless entry reports refresh outcomes and honors Android cancellatio
     } },
     native: { isRunActive: () => active, finishRun: (id, ok) => results.push([id, ok]) },
     run: (signal) => refresh(signal),
+    close: (day, id, signal) => {
+      assert.equal(day, '2026-11-27');
+      assert.equal(id, 'after-hours');
+      assert.equal(signal.aborted, false);
+      return true;
+    },
   };
   globalThis.signalWorkerTest = harness;
   const code = (body) => ({ url: 'data:text/javascript,' + encodeURIComponent(body), shortCircuit: true });
@@ -22,10 +28,14 @@ test('the headless entry reports refresh outcomes and honors Android cancellatio
     if (spec === 'react-native') return code('export const Platform={OS:"android"},AppRegistry=globalThis.signalWorkerTest.app,DeviceEventEmitter=globalThis.signalWorkerTest.events');
     if (spec === './dailySchedule') return code('export const dailyRefreshModule=globalThis.signalWorkerTest.native');
     if (spec === './signalRefresh') return code('export const runBackgroundRefresh=globalThis.signalWorkerTest.run');
+    if (spec === './closeRecapService') return code('export const notifyUsClose=globalThis.signalWorkerTest.close');
     return next(spec, ctx);
   } });
   try {
     await import('../lib/dailyRefreshTask.ts');
+    const close = handlers.get('signal.market-close');
+    await close({ token: 'after-hours', day: '2026-11-27' });
+    assert.deepEqual(results.pop(), ['after-hours', true]);
     const run = handlers.get('signal.daily-refresh');
     for (const [outcome, expected] of [['updated', true], ['skipped', true], ['failed', false]]) {
       refresh = async () => outcome;

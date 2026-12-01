@@ -53,7 +53,7 @@ export type Brief = {
 export const newsModes = ['strict', 'normal', 'flexible'] as const;
 export type NewsMode = typeof newsModes[number];
 export type PortfolioPage = 'value' | 'heatmap';
-export type Settings = { base: string; model: string; topics: string; newsMode: NewsMode; dailyRefresh: boolean; privateMode: boolean; secContact?: string };
+export type Settings = { base: string; model: string; topics: string; newsMode: NewsMode; dailyRefresh: boolean; privateMode: boolean; secContact?: string; closeAlerts?: boolean };
 export type Keys = { qwen: string; alpha: string };
 export type Snapshot = {
   quotes: Record<string, Quote>;
@@ -84,6 +84,7 @@ export function restoreSettings(saved: Partial<Settings> | null): Settings {
     topics: saved.topics ?? defaultSettings.topics,
     newsMode,
     dailyRefresh: saved.dailyRefresh !== false,
+    ...(saved.closeAlerts ? { closeAlerts: true } : {}),
     privateMode: saved.privateMode === true,
     ...(saved.secContact ? { secContact: saved.secContact } : {}),
   };

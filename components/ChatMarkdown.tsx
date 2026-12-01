@@ -1,6 +1,7 @@
 import { memo, useMemo, type ReactNode } from 'react';
 import { Linking, Platform, StyleSheet, Text, View } from 'react-native';
 import { chatLink, parseChatMarkdown, type MarkdownNode } from '../lib/chatMarkdown';
+import { markPageRead } from '../lib/personalBrief';
 import { themedStyles, useAppTheme } from './ui';
 
 const renderers = themedStyles(({ s, color }) => {
@@ -26,8 +27,9 @@ const renderers = themedStyles(({ s, color }) => {
       case 'link_open': {
         const href = chatLink(token.attrGet('href'));
         if (!href) return inner;
-        const navigation = Platform.OS === 'web' ? { href, hrefAttrs: { target: '_blank', rel: 'noopener noreferrer' } } :
-          { onPress: () => void Linking.openURL(href).catch(() => {}) };
+        const read = () => markPageRead({ url: href });
+        const navigation = Platform.OS === 'web' ? { href, hrefAttrs: { target: '_blank', rel: 'noopener noreferrer' }, onPress: read } :
+          { onPress: () => void Linking.openURL(href).then(read).catch(() => {}) };
         return <Text key={index} accessibilityRole="link" style={style.link} {...navigation}>{inner}</Text>;
       }
       case 'image': return token.content;

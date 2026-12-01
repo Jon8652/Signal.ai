@@ -47,6 +47,7 @@ async function refreshMarketData(input: Input, kind: RefreshKind, signal: AbortS
   });
   snapshot = { ...snapshot, quotes };
   await store.saveSnapshot(snapshot, settings.newsMode);
+  await store.savePerformanceQuotes(quotes);
   if (quoteUpdated) observer.onSaved?.('quotes');
   checkActive(signal);
   observer.onSnapshot?.(snapshot);

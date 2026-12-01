@@ -95,6 +95,12 @@ function announcedDate(text: string, url: string, title: string): CompanyEvent |
   return date && { ...date, title, url, source: 'Issuer announcement', kind: 'upcoming' };
 }
 
+async function hkResults(h: { id: number; code: string }, asOf: number, signal: AbortSignal) {
+  const date = (n: number) => localDay(n).replace(/-/g, '');
+  const url = 'https://www1.hkexnews.hk/search/titleSearchServlet.do?sortDir=0&sortByOptions=DateTime&category=0&market=SEHK&documentType=-1&searchType=0&t1code=-2&t2Gcode=-2&t2code=-2&rowRange=100&lang=EN&stockId=' + h.id + '&fromDate=' + date(asOf - 400 * DAY) + '&toDate=' + date(asOf + DAY);
+  return hkAnnouncements(await request(url, { signal, headers: { Referer: 'https://www1.hkexnews.hk/search/titlesearch.xhtml' } }, 8000), h.code, asOf);
+}
+
 // Qwen selects verbatim supporting text from the issuer's own calendar. Dates are parsed locally.
 async function readCalendarText(html: string, url: string, settings: Settings, key: string, signal: AbortSignal) {
   const page = plainText(cleanPage(html)).slice(0, 20000);
@@ -123,9 +129,7 @@ async function fetchIssuer(item: Instrument, settings: Settings, key: string, ol
   });
   if (issuer.hk) {
     try {
-      const h = issuer.hk, date = (n: number) => localDay(n).replace(/-/g, '');
-      const url = 'https://www1.hkexnews.hk/search/titleSearchServlet.do?sortDir=0&sortByOptions=DateTime&category=0&market=SEHK&documentType=-1&searchType=0&t1code=-2&t2Gcode=-2&t2code=-2&rowRange=100&lang=EN&stockId=' + h.id + '&fromDate=' + date(now - 400 * DAY) + '&toDate=' + date(now + DAY);
-      const result = hkAnnouncements(await request(url, { signal, headers: { Referer: 'https://www1.hkexnews.hk/search/titlesearch.xhtml' } }, 8000), h.code, now);
+      const result = await hkResults(issuer.hk, now, signal);
       rows.push(...result.entries); successes++;
       for (const notice of result.notices) {
         const doc = await officialDocument(notice, settings, signal);
@@ -291,11 +295,59 @@ export function refreshIssuerEvents(items: Instrument[], settings: Settings, key
   active = { scope, abort: budget.abort, signal: budget.signal, done };
   return done;
 }
-export async function summarizeEvent(event: CompanyEvent, symbol: string, settings: Settings, key: string) {
-  const id = prefix + 'summary/' + symbol;
+const secArchive = /^https:\/\/www\.sec\.gov\/Archives\/edgar\/data\/(\d+)\//i;
+async function earlierReports(event: CompanyEvent, item: Instrument, record: IssuerEvents | undefined, settings: Settings, key: string) {
+  const issuer = issuerFor(item);
+  const cik = issuer.cik ?? secArchive.exec(record?.secReport?.url || event.url)?.[1];
+  const ir = record?.ir ?? issuer.ir;
+  const published = Date.parse(event.day + 'T23:59:59Z');
+  const job = withDeadline(65000);
+  try {
+    const jobs: Promise<CompanyEvent[]>[] = [];
+    if (issuer.hk) jobs.push(hkResults(issuer.hk, published, job.signal).then(result => result.entries));
+    if (cik && secHeaders(settings)) jobs.push(secJson('https://data.sec.gov/submissions/CIK' + cik.padStart(10, '0') + '.json', settings, job.signal)
+      .then(raw => secFilings(raw, cik, published)));
+    const reports = (await Promise.all(jobs.map(job => job.catch(() => [])))).flat();
+    const candidates: string[] = [], missing: string[] = [];
+    // Publication windows shortlist candidate filings. Analysis separately verifies their fiscal periods.
+    for (const target of [91, 365]) {
+      const distance = (r: CompanyEvent) => Math.abs((Date.parse(event.day) - Date.parse(r.day)) / DAY - target);
+      const best = reports.filter(r => distance(r) <= 34 && latestEarnings([r], published))
+        .sort((a, b) => distance(a) - distance(b) || Number(!a.url.endsWith('-index.htm')) - Number(!b.url.endsWith('-index.htm')))[0];
+      if (best) candidates.push(best.url);
+      else missing.push(target === 91 ? 'the immediately preceding fiscal quarter' : 'the same fiscal quarter one year earlier');
+    }
+    if (missing.length && (ir || cik)) {
+      const host = ir ? new URL(ir).hostname : undefined;
+      const prompt = 'Find original quarterly earnings reports for the exact issuer ' + JSON.stringify({ company: item.name, symbol: item.symbol, local: issuer.local,
+        latestReport: event.title, publicationDate: event.day }) + '. Find the reports for ' + missing.join(' and ') +
+        '. Only return direct issuer releases on ' + [host, cik && 'www.sec.gov/Archives/edgar/data/' + Number(cik)].filter(Boolean).join(' or ') +
+        '. Return {"links":[{"symbol":' + JSON.stringify(item.symbol) + ',"url":"exact result URL"}]}. Exclude news, suggestions and forecasts.';
+      try {
+        const found = await complete(settings, key, prompt, 'links', job.signal);
+        for (const row of Array.isArray(found?.links) ? found.links : []) {
+          if (row?.symbol !== item.symbol || typeof row.url !== 'string') continue;
+          try {
+            const url = new URL(investorUrl(row.url));
+            const allowed = url.hostname.endsWith('.sec.gov') ? !!cik && Number(secArchive.exec(url.href)?.[1]) === Number(cik) :
+              !!host && !/(?:^|\.)(?:sec\.gov|hkexnews\.hk)$/.test(host) && issuerHostMatches(host, url.hostname);
+            if (allowed && url.href !== event.url) candidates.push(url.href);
+          } catch { /* Skip unverifiable issuer links. */ }
+        }
+      } catch { /* The current release can itself contain both comparison periods. */ }
+    }
+    return [...new Set(candidates)].slice(0, 4);
+  } finally { job.dispose(); }
+}
+
+export async function summarizeEvent(event: CompanyEvent, item: Instrument, record: IssuerEvents | undefined, settings: Settings, key: string) {
+  const id = prefix + 'summary/' + item.symbol;
   const cached = JSON.parse(await AsyncStorage.getItem(id) || 'null');
-  if (cached?.url === event.url) return cached.summary as ResultsSummary;
-  const summary = await releaseSummary(event.url, settings, key);
-  await AsyncStorage.setItem(id, JSON.stringify({ url: event.url, summary }));
-  return summary;
+  const prior: ResultsSummary | undefined = cached?.url === event.url ? cached.summary : undefined;
+  if (prior?.comparisons && ((prior.comparisons.previousQuarter && prior.comparisons.yearAgo) || Date.now() - cached.checked < DAY)) return prior;
+  try {
+    const summary = await releaseSummary(event.url, settings, key, () => earlierReports(event, item, record, settings, key));
+    await AsyncStorage.setItem(id, JSON.stringify({ url: event.url, checked: Date.now(), summary }));
+    return summary;
+  } catch (e) { if (prior) return prior; throw e; }
 }

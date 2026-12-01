@@ -14,7 +14,7 @@ export type ChatFact = { label: string; detail: string; url?: string; sourceOnly
 type Evidence = ChatFact & SourceFact & { context: string; report?: boolean; inputs?: SourceFact[] };
 type ChatQuote = Quote & { savedRegular?: boolean };
 export type ChatTurn = { question: string; answer: string; facts: ChatFact[]; sources: ChatSource[]; article?: Story };
-export type ChatRequest = { question: string; article?: Story; stock?: Instrument; mode?: 'portfolio' | 'market' };
+export type ChatRequest = { question: string; article?: Story; stock?: Instrument; mode?: 'portfolio' | 'market'; closeDay?: string };
 export type ChatServices = {
   newsMode?: NewsMode;
   ask: (prompt: string) => Promise<unknown>;
@@ -251,7 +251,7 @@ export async function answerQuestion(request: ChatRequest, history: ChatTurn[], 
   const symbols = new Set(plan.symbols);
   if (plan.mode === 'portfolio') items.filter((i) => i.position).forEach((i) => symbols.add(i.symbol));
   if (plan.article && plan.article.symbol !== 'Market') symbols.add(plan.article.symbol);
-  if (plan.mode === 'market') ['SPY', 'QQQ', 'VGK'].forEach((s) => symbols.add(s));
+  if (plan.mode === 'market') ['SPY', 'QQQ', 'DIA'].forEach((s) => symbols.add(s));
   const known = items.filter((i) => symbols.has(i.symbol));
   if (request.stock && !known.some((i) => i.symbol === request.stock!.symbol)) known.push(request.stock);
   const missing = [...symbols].filter((s) => !known.some((i) => i.symbol === s));

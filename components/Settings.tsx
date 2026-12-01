@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { Pressable, Switch, Text, View } from 'react-native';
+import { Linking, PermissionsAndroid, Platform, Pressable, Switch, Text, View } from 'react-native';
 import { complete } from '../lib/aiClient';
 import { newsModes, normalizeBase, type Keys, type Settings as Preferences } from '../lib/domain';
 import { testSearch } from '../lib/news';
 import type { DailyRefreshSchedule } from '../lib/dailySchedule';
+import { dailyRefreshModule } from '../lib/dailySchedule';
 import { BackgroundRefreshCard } from './BackgroundRefreshCard';
 import { Button, Card, Field, errorText, useAppTheme } from './ui';
 
@@ -110,6 +111,22 @@ export function Settings({
       </Card>
       <BackgroundRefreshCard enabled={v.dailyRefresh} saved={initial.dailyRefresh} schedule={schedule}
         onChange={(dailyRefresh) => set({ ...v, dailyRefresh })} />
+      {Platform.OS === 'android' && <Card>
+        <View style={s.between}><Text style={[s.sub, { flex: 1 }]}>US market close recap</Text>
+          <Switch accessibilityLabel="US market close recap" value={!!v.closeAlerts} onValueChange={async (enabled) => {
+            if (enabled && Number(Platform.Version) >= 33) {
+              const permission = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+              if (permission !== PermissionsAndroid.RESULTS.GRANTED) {
+                say('Allow notifications in Android settings to receive the closing recap.'); return;
+              }
+            }
+            if (enabled && !dailyRefreshModule?.canNotify()) { say('Enable US market close notifications in Android settings.'); return; }
+            set((current) => ({ ...current, closeAlerts: enabled }));
+          }} /></View>
+        <Text style={s.small}>A brief update after the US equity close, including early closes. Tap it for the session in Chat. Delayed quotes and Android battery settings can affect delivery.</Text>
+        {!dailyRefreshModule?.canNotify() && <Pressable accessibilityRole="button" onPress={() => void Linking.openSettings()}>
+          <Text style={s.link}>Open Android notification settings</Text></Pressable>}
+      </Card>}
       <Card>
         <View style={s.between}>
           <Text style={s.sub}>Private mode</Text>

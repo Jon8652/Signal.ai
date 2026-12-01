@@ -7,7 +7,7 @@ import { request } from '../lib/http.ts';
 // Exercise the headless entry and the foreground pipeline in the same JS runtime,
 // as the Android worker does. Storage and network providers are deterministic.
 const exportsFor = {
-  './storage': ['loadSnapshot', 'saveSnapshot', 'loadSettings', 'loadInstruments', 'readKeys', 'loadBackgroundStatus', 'saveBackgroundStatus'],
+  './storage': ['loadSnapshot', 'saveSnapshot', 'savePerformanceQuotes', 'loadSettings', 'loadInstruments', 'readKeys', 'loadBackgroundStatus', 'saveBackgroundStatus'],
   './marketData': ['getQuotes'],
   './eventService': ['refreshIssuerEvents'],
   './news': ['getBrief'],
@@ -34,6 +34,7 @@ function fixture() {
   const brief = () => ({ day: localDay(), newsMode: settings.newsMode, checked: Date.now(),
     coverage: { Market: 'No new verified headlines' }, stories: [], curated: false });
   globalThis.refreshFixture = {
+    savePerformanceQuotes: async () => {},
     loadSnapshot: async () => structuredClone(data.snapshot),
     saveSnapshot: async (s) => { data.snapshot = structuredClone(s); },
     loadSettings: async () => settings, loadInstruments: async () => input.items, readKeys: async () => input.keys,
