@@ -1,0 +1,23 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'app.signal.refresh'
+version = '1.0.0'
+
+android {
+  namespace 'app.signal.refresh'
+  sourceSets.main.assets.srcDir new File(projectDir, '../../../LICENSES')
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}
+
+dependencies {
+  implementation 'com.tom-roush:pdfbox-android:2.0.27.0'
+  implementation 'com.facebook.react:react-android'
+  implementation 'androidx.work:work-runtime:2.10.1'
+  testImplementation 'junit:junit:4.13.2'
+}
