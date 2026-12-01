@@ -7,6 +7,27 @@ import { themedStyles, useAppTheme } from './ui';
 import { overnightDateLabel } from '../lib/portfolio';
 
 const pages = ['Value', 'Heatmap'];
+const HeatmapContents = memo(function HeatmapContents({ portfolio, width, onOpen }: {
+  portfolio: Portfolio; width: number; onOpen: (item: Instrument) => void;
+}) {
+  const { tiles, session } = portfolio;
+  const { mode } = useAppTheme();
+  const styles = cardStyles[mode];
+  const map = useHeatmapLayout(tiles, width);
+  const label = useMemo(() => session && overnightDateLabel(session), [session]);
+  return <>
+    <Text style={styles.heading}>Holdings heatmap</Text>
+    {tiles.length ? <>
+      <Text style={styles.caption}>{label ? label + ' · ' : ''}Size by value · Color by day change</Text>
+      <HoldingsHeatmap {...map} width={width} onOpen={onOpen} />
+      <HeatmapKey cells={map.cells} onOpen={onOpen} />
+      {tiles.some(t => t.change === null) && <Text style={styles.caption}>—  Day change unavailable</Text>}
+    </> : <Text style={styles.caption}>
+      {portfolio.holdings.length ? 'Waiting for the first verified price.' : 'Your priced holdings will appear here.'}
+    </Text>}
+  </>;
+});
+
 export type PortfolioCardPreferences = {
   privateMode?: boolean;
   active?: boolean;
@@ -15,7 +36,7 @@ export type PortfolioCardPreferences = {
 };
 export const PortfolioCards = memo(function PortfolioCards({ portfolio, onOpen, onOpenOvernight, active = true, privateMode = false, initialPage = 'value', onPageChange }:
   { portfolio: Portfolio; onOpenOvernight: () => void; onOpen: (item: Instrument) => void } & PortfolioCardPreferences) {
-  const { holdings, tiles, total, gain, session, overnight } = portfolio;
+  const { holdings, tiles, total, gain, overnight } = portfolio;
   const { s, color, mode } = useAppTheme();
   const styles = cardStyles[mode];
   const [revealed, setRevealed] = useState(false);
@@ -37,6 +58,7 @@ export const PortfolioCards = memo(function PortfolioCards({ portfolio, onOpen, 
   const [measuredWidth, setMeasuredWidth] = useState(0);
   const width = measuredWidth || Math.max(1, window.width - 2 * s.body.padding);
   const [page, setPage] = useState(() => initialPage === 'heatmap' ? 1 : 0);
+  const [prepared, prepare] = useState(page === 1);
   const [swiping, setSwiping] = useState(false);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const selected = useRef(page);
@@ -47,6 +69,7 @@ export const PortfolioCards = memo(function PortfolioCards({ portfolio, onOpen, 
     pager.current?.scrollTo({ x: selected.current * width, animated: false });
   }, [width]);
   function select(index: number) {
+    if (index === 1) prepare(true);
     if (selected.current !== index) onPageChange?.(index === 0 ? 'value' : 'heatmap');
     selected.current = index;
     setPage(index);
@@ -60,8 +83,6 @@ export const PortfolioCards = memo(function PortfolioCards({ portfolio, onOpen, 
     if (Math.abs(x - index * width) <= 1) select(index);
   }
   const usable = Math.max(1, width - 32);
-  const map = useHeatmapLayout(tiles, usable);
-  const sessionLabel = useMemo(() => session && overnightDateLabel(session), [session]);
   const totalText = masked ? '••••••' : tiles.length || !holdings.length ? priceText(total) : '—';
   const gainText = masked ? '' : tiles.length ? priceText(gain) + ' unrealized gain/loss' :
     holdings.length ? 'Waiting for holding prices' : 'Add a holding to track its value';
@@ -92,6 +113,15 @@ export const PortfolioCards = memo(function PortfolioCards({ portfolio, onOpen, 
           ref={pager} showsHorizontalScrollIndicator={false}
           contentContainerStyle={{ alignItems: 'flex-start' }}
           removeClippedSubviews={false}
+          onTouchStart={(event) => {
+            // Start laying out the offscreen tiles at touch-down, before a swipe.
+            // A remembered heatmap mounts in full on the initial render.
+            prepare(true);
+            if (Platform.OS === 'web') {
+              aligning.current = false;
+              touchStart.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY };
+            }
+          }}
           onContentSizeChange={() => {
             if (aligning.current && selected.current === 1) pager.current?.scrollTo({ x: width, animated: false });
           }}
@@ -106,10 +136,6 @@ export const PortfolioCards = memo(function PortfolioCards({ portfolio, onOpen, 
               else settle(event);
             },
             scrollEventThrottle: 64,
-            onTouchStart: (event) => {
-              aligning.current = false;
-              touchStart.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY };
-            },
             onPointerDown: () => { aligning.current = false; },
             onWheel: () => { aligning.current = false; },
             onTouchMove: compact ? (event) => {
@@ -140,19 +166,7 @@ export const PortfolioCards = memo(function PortfolioCards({ portfolio, onOpen, 
           <View style={{ width }}>
             <View testID="portfolio-heatmap" style={[styles.chart, { width }, compact && styles.parkedChart]}
               importantForAccessibility={page === 1 ? 'auto' : 'no-hide-descendants'} aria-hidden={page !== 1}>
-              <Text style={styles.heading}>Holdings heatmap</Text>
-              {tiles.length > 0 ? (
-                <>
-                  <Text style={styles.caption}>{sessionLabel ? sessionLabel + ' · ' : ''}Size by value · Color by day change</Text>
-                  <HoldingsHeatmap {...map} width={usable} onOpen={onOpen} />
-                  <HeatmapKey cells={map.cells} onOpen={onOpen} />
-                  {tiles.some((t) => t.change === null) && <Text style={styles.caption}>—  Day change unavailable</Text>}
-                </>
-              ) : (
-                <Text style={styles.caption}>
-                  {holdings.length ? 'Waiting for the first verified price.' : 'Your priced holdings will appear here.'}
-                </Text>
-              )}
+              {(prepared || !compact) && <HeatmapContents portfolio={portfolio} width={usable} onOpen={onOpen} />}
             </View>
           </View>
         </ScrollView>

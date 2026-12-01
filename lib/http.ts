@@ -46,9 +46,9 @@ export async function waitForIdle(signal?: AbortSignal, expedite?: AbortSignal) 
 // Give touches and animations first use of the JS thread. A timeout also lets a
 // refresh progress when there is no idle frame (including a headless Android run).
 let parsing = Promise.resolve();
-export function parseResponse<T>(body: string, parse: (text: string) => T, signal?: AbortSignal): Promise<T> {
+export function parseResponse<T>(body: string, parse: (text: string) => T, signal?: AbortSignal, idleThreshold = 64000): Promise<T> {
   checkActive(signal);
-  if (body.length < 64000) return Promise.resolve(parse(body));
+  if (body.length < idleThreshold) return Promise.resolve(parse(body));
   const result = parsing.then(async () => {
     await waitForIdle(signal);
     return parse(body);

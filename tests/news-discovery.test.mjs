@@ -16,6 +16,33 @@ const hooks = registerHooks({ resolve(spec, context, next) {
 test.after(() => hooks.deregister());
 const { getBrief } = await import('../lib/news.ts');
 
+test('two typical-size RSS replies parse on separate idle turns and cancellation skips the waiting reply', async t => {
+  const { parseFeed } = await import('../lib/newsDiscovery.ts');
+  const originalIdle = globalThis.requestIdleCallback;
+  t.after(() => {
+    if (originalIdle) globalThis.requestIdleCallback = originalIdle;
+    else delete globalThis.requestIdleCallback;
+  });
+  const idle = [];
+  globalThis.requestIdleCallback = callback => idle.push(callback);
+  const now = Date.now(), feed = 'https://feeds.bbci.co.uk/news/business/rss.xml';
+  const xml = '<rss><channel>' + Array.from({ length: 80 }, (_, i) =>
+    '<item><link>https://www.bbc.com/news/articles/story' + i + '</link><title>Company reports quarterly earnings ' + i +
+    '</title><description>Market coverage of the company and its latest sales numbers.</description><pubDate>' +
+    new Date(now - 60000).toUTCString() + '</pubDate></item>').join('') + '</channel></rss>';
+  const controller = new AbortController();
+  const first = parseFeed(xml, now, feed, 'normal');
+  const second = parseFeed(xml, now, feed, 'normal', controller.signal);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(idle.length, 1);
+  idle.shift()();
+  assert.equal((await first).length, 80);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(idle.length, 1);
+  controller.abort();
+  await assert.rejects(second, /interrupted/);
+});
+
 test('automatic opens check the same publisher feeds with at most four outstanding requests', async (t) => {
   const { feedsForMode } = await import('../lib/openNews.ts');
   const { yahooHeadlines } = await import('../lib/newsDiscovery.ts');

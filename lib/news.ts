@@ -3,17 +3,17 @@ import { fetch as nativeFetch } from 'expo/fetch';
 import { Platform } from 'react-native';
 import { selectEvidence, uniqueHeadlines } from './evidence';
 import { localDay, type Brief, type Listing, type NewsMode, type Settings, type Story } from './domain';
-import { checkActive, mapLimit, parseResponse, request } from './http';
-import { companyIdentity, reviewSavedBriefs } from './companyNews';
+import { checkActive, mapLimit, request } from './http';
+import { companyIdentity, createNewsTextCache, reviewSavedBriefs } from './companyNews';
 import { fetchArticleDetail, feedsForMode, publisherOwnsFeed, publisherUrl, recentArticle, sourcePriority, type ArticleDetail, type NewsHint } from './openNews';
-import { feedCandidates, tickerNews, yahooHeadlines } from './newsDiscovery';
+import { parseFeed, tickerNews, yahooHeadlines } from './newsDiscovery';
 import { englishArticle, searchSources } from './newsPolicy';
 import { alternativeCoverage } from './alternativeNews';
 
 const market = 'Market';
 const readFeed = async (url: string, mode: NewsMode, signal?: AbortSignal) => {
   const xml = await request(url, { signal, headers: { Accept: 'application/rss+xml, application/xml' } }, 6500);
-  return parseResponse(xml, (feed) => feedCandidates(feed, Date.now(), url, mode), signal);
+  return parseFeed(xml, Date.now(), url, mode, signal);
 };
 const searchFeed = (query: string, mode: NewsMode, signal?: AbortSignal) =>
   readFeed('https://www.bing.com/news/search?format=rss&q=' + encodeURIComponent(query), mode, signal);
@@ -126,16 +126,17 @@ export async function getBrief(
     return relevant ? { ...story, symbol } : null;
   }
   const broad = mode !== 'strict';
+  const prepare = createNewsTextCache();
   await mapLimit(groups, 4, async (item) => {
     checkActive(signal);
     const id = item?.symbol || market;
-    const company = item && companyIdentity(item);
+    const company = item && companyIdentity(item, prepare);
     let pool = candidates.slice();
     let available = feedAvailable;
     if (company || settings.topics.trim() || mode !== 'strict') {
       const query = (broad ? company?.newsQuery : company?.query) ?? (settings.topics.trim() || 'stock markets equities business earnings US Europe');
       const lookups = [searchFeed(query, mode, signal)];
-      if (item) lookups.push(tickerNews(item, mode, (url) => request(url, { signal }, 6500)));
+      if (item) lookups.push(tickerNews(item, mode, (url) => request(url, { signal }, 6500), Date.now(), signal));
       const extra = await Promise.allSettled(lookups);
       for (const response of extra) {
         if (response.status !== 'fulfilled') continue;

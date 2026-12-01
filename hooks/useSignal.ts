@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { defaultSettings, visibleBriefHistory, type Instrument, type Keys, type PortfolioPage, type Settings, type Snapshot } from '../lib/domain';
 import { expediteForegroundRefresh, refreshForeground } from '../lib/signalRefresh';
@@ -16,7 +16,7 @@ const initial: Model = {
   used: 0,
   portfolioPage: 'value',
 };
-export function useSignal() {
+export function useSignal(showNews: boolean) {
   const [model, setModel] = useState(initial),
     [reviewTime, setReviewTime] = useState(Date.now),
     [phase, setPhase] = useState(''),
@@ -70,7 +70,9 @@ export function useSignal() {
           }
           await refreshForeground({ items, settings, keys }, manual, controller.signal, {
             onPhase: (phase) => { if (valid()) setPhase(phase); },
-            onSnapshot: (snapshot) => { if (valid() && state.current.snapshot !== snapshot) update({ snapshot }); },
+            onSnapshot: (snapshot) => {
+              if (valid() && state.current.snapshot !== snapshot) startTransition(() => update({ snapshot }));
+            },
           });
         } catch (e) {
           if (valid() && !controller.signal.aborted) say(e instanceof Error ? e.message : 'Refresh failed.');
@@ -145,11 +147,15 @@ export function useSignal() {
     void store.savePortfolioPage(portfolioPage).catch(() => say('Could not save your Portfolio view.'));
   }, [update]);
   const review = useMemo(() => createBriefReviewer(model.items, model.settings.newsMode), [model.items, model.settings.newsMode]);
+  // Quotes can update on any screen. Review a newly delivered brief when a news
+  // consumer opens, before a story can be shown or used as chat context.
+  const news = showNews ? model.snapshot.history : initial.snapshot.history;
   const history = useMemo(() => {
+    if (!news.length) return news;
     const now = Math.max(reviewTime, Date.now());
-    const visible = visibleBriefHistory(model.snapshot.history, model.settings.newsMode, now);
+    const visible = visibleBriefHistory(news, model.settings.newsMode, now);
     return review(visible, now);
-  }, [model.snapshot.history, model.settings.newsMode, review, reviewTime]);
+  }, [news, model.settings.newsMode, review, reviewTime]);
   const snapshot = useMemo(() => ({ ...model.snapshot, history }), [model.snapshot, history]);
   const refresh = useCallback(() => run(true), [run]);
   return { model: { ...model, snapshot }, ready: model.ready, phase, notice, refresh, saveItems, configure, choosePortfolioPage, restore };

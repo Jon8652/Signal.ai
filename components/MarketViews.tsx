@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { createContext, memo, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Linking, Pressable, RefreshControl, Text, useWindowDimensions, View } from 'react-native';
 import {
   labelTime,
@@ -86,7 +86,7 @@ const positionKey = (row: { item: Instrument }) => row.item.symbol;
 
 export const Positions = memo(function Positions({
   items,
-  quotes,
+  quotes: incomingQuotes,
   holding,
   onAdd,
   onOpen,
@@ -105,6 +105,11 @@ export const Positions = memo(function Positions({
   const { s, color } = useAppTheme();
   const { height } = useWindowDimensions();
   const { active = true, privateMode = false } = cardPreferences;
+  // Revealing a prepared list takes priority over recalculating it with an incoming
+  // quote batch. All valuations and row labels use the same map until it commits.
+  const quotes = useDeferredValue(incomingQuotes);
+  const opened = useRef(active);
+  useLayoutEffect(() => { if (active) opened.current = true; }, [active]);
   const [showOvernight, setShowOvernight] = useState(false);
   const openOvernight = useCallback(() => setShowOvernight(true), []);
   const closeOvernight = useCallback(() => setShowOvernight(false), []);
@@ -143,12 +148,14 @@ export const Positions = memo(function Positions({
       </Card>}
     </View>
   );
-  // The portfolio header occupies most of the first screen. Mount its full heatmap
-  // immediately, and let the list fill the rest of the viewport in small batches.
+  // Prepare only the screenful that a user can see on first navigation. Once opened,
+  // keep the full list, including while a stock detail is covering a scrolled list.
   const firstRows = Math.max(3, Math.ceil((height - (holding ? 300 : 80)) / 110));
+  const limitRows = !active && !opened.current;
+  const listRows = useMemo(() => limitRows ? rows.slice(0, firstRows) : rows, [limitRows, rows, firstRows]);
   return (
     <>
-      <FlatList style={s.page} data={rows} renderItem={renderPosition} keyExtractor={positionKey}
+      <FlatList style={s.page} data={listRows} renderItem={renderPosition} keyExtractor={positionKey}
         keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: s.body.padding, paddingBottom: s.body.paddingBottom }}
         ListHeaderComponent={header} initialNumToRender={firstRows} maxToRenderPerBatch={4} windowSize={5}
         removeClippedSubviews={false} refreshControl={onRefresh &&
@@ -180,10 +187,13 @@ export const Headline = memo(function Headline({ story, onDiscuss, expanded = fa
     </View>
   );
 });
-function SinceCheckedCard({ active, privateMode, items, snapshot, onDiscuss }: {
-  active: boolean; privateMode: boolean; items: Instrument[]; snapshot: Snapshot; onDiscuss?: (s: Story) => void;
+export const BriefVisibility = createContext(true);
+
+function SinceCheckedCard({ privateMode, items, snapshot, onDiscuss }: {
+  privateMode: boolean; items: Instrument[]; snapshot: Snapshot; onDiscuss?: (s: Story) => void;
 }) {
   const { s } = useAppTheme();
+  const active = useContext(BriefVisibility);
   const visit = useBriefVisit(active, items, snapshot.quotes);
   const [revealed, setRevealed] = useState(false);
   useLayoutEffect(() => { if (!visit.viewing || !privateMode) setRevealed(false); }, [visit.viewing, privateMode]);
@@ -214,7 +224,6 @@ function SinceCheckedCard({ active, privateMode, items, snapshot, onDiscuss }: {
 
 export const BriefView = memo(function BriefView({
   eventSettings, eventKey = '',
-  active = true,
   snapshot,
   items,
   onSetup,
@@ -226,7 +235,6 @@ export const BriefView = memo(function BriefView({
   snapshot: Snapshot;
   eventSettings?: import('../lib/domain').Settings;
   eventKey?: string;
-  active?: boolean;
   items: Instrument[];
   onSetup: () => void;
   hasAi: boolean;
@@ -261,7 +269,7 @@ export const BriefView = memo(function BriefView({
   const header = (
     <View style={{ gap: s.body.gap }}>
       <Text style={s.title}>Daily brief</Text>
-      <SinceCheckedCard active={active} privateMode={!!eventSettings?.privateMode} items={items} snapshot={snapshot} onDiscuss={onDiscuss} />
+      <SinceCheckedCard privateMode={!!eventSettings?.privateMode} items={items} snapshot={snapshot} onDiscuss={onDiscuss} />
       {!!notice && <Text style={s.small} accessibilityLiveRegion="polite">{notice}</Text>}
       {!!deltas.length && (
         <Card>

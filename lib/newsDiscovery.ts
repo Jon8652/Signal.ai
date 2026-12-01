@@ -41,15 +41,20 @@ export function feedCandidates(xml: string, now = Date.now(), feedUrl?: string, 
   return found;
 }
 
+export function parseFeed(xml: string, now: number, url: string, mode: NewsMode, signal?: AbortSignal) {
+  // Even a medium-sized RSS response runs XML parsing and URL/source validation
+  // for dozens of articles. Schedule these one at a time between interactions.
+  return parseResponse(xml, feed => feedCandidates(feed, now, url, mode), signal, 16000);
+}
 type SearchRow = { title?: string; link?: string; publisher?: string; type?: string; providerPublishTime?: number; relatedTickers?: string[] };
-export async function tickerNews(listing: Listing, mode: NewsMode, read: (url: string) => Promise<string>, now = Date.now()) {
+export async function tickerNews(listing: Listing, mode: NewsMode, read: (url: string) => Promise<string>, now = Date.now(), signal?: AbortSignal) {
   const symbol = yahooSymbol(listing.symbol);
   const nasdaq = 'https://www.nasdaq.com/feed/rssoutbound?symbol=' + encodeURIComponent(listing.symbol);
   const issuer = companyIdentity(listing);
   const issuerSymbols = issuer.listings ?? [symbol];
   async function fromYahoo(query: string) {
     const yahoo = 'https://query1.finance.yahoo.com/v1/finance/search?q=' + encodeURIComponent(query) + '&quotesCount=0&newsCount=20';
-    const data = await parseResponse(await read(yahoo), JSON.parse);
+    const data = await parseResponse(await read(yahoo), JSON.parse, signal);
     if (!Array.isArray(data.news)) throw Error('Ticker news unavailable');
     return (data.news as SearchRow[]).flatMap((row): NewsHint[] => {
       if (row?.type !== 'STORY' || typeof row.title !== 'string' || typeof row.link !== 'string') return [];
@@ -68,7 +73,7 @@ export async function tickerNews(listing: Listing, mode: NewsMode, read: (url: s
   const channels = [fromYahoo(symbol)];
   if (issuer.localSymbol && issuer.localSymbol !== symbol) channels.push(fromYahoo(issuer.localSymbol));
   if (listing.currency === 'USD' && /^[A-Z0-9.-]+$/.test(listing.symbol))
-    channels.push(read(nasdaq).then((rss) => parseResponse(rss, (xml) => feedCandidates(xml, now, nasdaq, mode))));
+    channels.push(read(nasdaq).then(rss => parseFeed(rss, now, nasdaq, mode, signal)));
   const results = await Promise.allSettled(channels);
   if (results.every((r) => r.status === 'rejected')) throw Error('Ticker news unavailable');
   const found = new Map<string, NewsHint>();

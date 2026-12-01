@@ -54,6 +54,26 @@ profiles.GOOG = profiles.GOOGL;
 function words(value: string) {
   return value.normalize('NFKC').toLowerCase().replace(/[^a-zà-ž0-9]+/g, ' ').trim();
 }
+// A publisher headline is compared with every tracked issuer. Normalize it and
+// identify publisher-wide exclusions once, before running issuer-specific checks.
+function prepareNewsText(raw: string) {
+  const source = raw.normalize('NFKC');
+  const exclusions = Array.from(raw.matchAll(/\bnot\s+([\p{L}][\p{L} '-]{0,35})[.!?](?=\s|$)/giu), match => match[1].trim());
+  const generic = /\b(?:market report|forecast to \d{4}|market size)\b.*\b(?:featuring profiles|key players|key companies)\b/i.test(raw) ||
+    (/\b(?:vs\.?|versus)\s/i.test(raw) && /\b(?:specifications|camera|battery life|specs comparison)\b/i.test(raw));
+  return { raw, source, normalized: ' ' + words(source) + ' ', exclusions, generic };
+}
+export function createNewsTextCache() {
+  const cache = new Map<string, ReturnType<typeof prepareNewsText>>();
+  return (raw: string) => {
+    let text = cache.get(raw);
+    if (!text) {
+      text = prepareNewsText(raw);
+      cache.set(raw, text);
+    }
+    return text;
+  };
+}
 function escapePattern(value: string) {
   return value.replace(/[.*+?^{}$()|[\]\\]/g, '\\$&');
 }
@@ -61,7 +81,7 @@ function quoteTerm(value: string) {
   return '"' + value.replace(/["\r\n]/g, ' ').trim() + '"';
 }
 
-export function companyIdentity(listing: Listing) {
+export function companyIdentity(listing: Listing, prepare = prepareNewsText) {
   const ticker = listing.symbol.replace(/-(DE|FR|NL|IT|BE|ES|UK)$/i, '').toUpperCase();
   const profile = listing.symbol === ticker ? profiles[ticker] : undefined;
   const issuer = listing.name.replace(/\s*[,(-]?\s+(?:(?:sponsored\s+)?ADR\b|class [A-Z]\b|ordinary shares\b).*$/i, '').trim();
@@ -79,9 +99,7 @@ export function companyIdentity(listing: Listing) {
   const terms = [company, listing.exchange + ':' + ticker].map(quoteTerm);
   const contextTerms = ['stock', 'earnings', ...(profile?.searchTerms ?? [])].map(quoteTerm);
   terms.push('(' + quoteTerm(base) + ' (' + contextTerms.join(' OR ') + '))');
-  function matchesText(text: string) {
-    const source = text.normalize('NFKC');
-    const normalized = ' ' + words(source) + ' ';
+  function matchesText({ source, normalized }: ReturnType<typeof prepareNewsText>) {
     if (qualified.test(source)) return true;
     if (profile?.unrelated?.test(source)) return false;
     if (ticker.length >= 3 && tickerWithContext.test(source)) return true;
@@ -102,18 +120,17 @@ export function companyIdentity(listing: Listing) {
     }
     return false;
   }
-  function matches(title: string, summary?: string) {
+  function matches(rawTitle: string, summary?: string) {
+    const title = prepare(rawTitle);
     // "Not Nvidia. Not Alphabet. This other stock..." and shopping comparisons
     // mention an issuer as a foil but do not report a development at the company.
-    if (/\b(?:market report|forecast to \d{4}|market size)\b.*\b(?:featuring profiles|key players|key companies)\b/i.test(title)) return false;
-    const exclusions = title.matchAll(/\bnot\s+([\p{L}][\p{L} '-]{0,35})[.!?](?=\s|$)/giu);
-    for (const [, subject] of exclusions) {
+    if (title.generic) return false;
+    for (const subject of title.exclusions) {
       brand.lastIndex = 0;
-      if (brand.test(subject.trim())) return false;
+      if (brand.test(subject)) return false;
     }
-    if (/\b(?:vs\.?|versus)\s/i.test(title) && /\b(?:specifications|camera|battery life|specs comparison)\b/i.test(title)) return false;
-    if (profile?.unrelated?.test(title) && !qualified.test(title)) return false;
-    return matchesText(title) || (!!summary && matchesText(summary));
+    if (profile?.unrelated?.test(title.raw) && !qualified.test(title.raw)) return false;
+    return matchesText(title) || (!!summary && matchesText(prepare(summary)));
   }
   return { company, query: profile?.newsQuery ?? terms.join(' OR '), matches, newsQuery: profile?.newsQuery || base,
     aliases: profile?.aliases, listings: profile?.listings, localSymbol: profile?.localSymbol };

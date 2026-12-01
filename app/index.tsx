@@ -1,7 +1,8 @@
-import { memo, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   Keyboard,
   Modal,
   Pressable,
@@ -15,7 +16,7 @@ import { useSignal } from '../hooks/useSignal';
 import { useDailySchedule } from '../hooks/useDailySchedule';
 import { useCloseRecap } from '../hooks/useCloseRecap';
 import { InstrumentEditor } from '../components/InstrumentEditor';
-import { BriefView, Positions } from '../components/MarketViews';
+import { BriefView, BriefVisibility, Positions } from '../components/MarketViews';
 import { StockDetail } from '../components/StockDetail';
 import { Settings } from '../components/Settings';
 import { MarketChat } from '../components/MarketChat';
@@ -33,9 +34,9 @@ const dataTabs = ['Brief', 'Portfolio', 'Watchlist'] as const;
 
 // Keep each visited list at its original size and scroll offset. Only the visible
 // list receives new quotes, headlines and callbacks; on return it gets the latest.
-const TabContents = memo(function TabContents({ children }: { visible: boolean; children: ReactNode }) {
+const TabContents = memo(function TabContents({ children }: { visible: boolean; brief: boolean; children: ReactNode }) {
   return <>{children}</>;
-}, (old, next) => old.visible === next.visible && (!next.visible || old.children === next.children));
+}, (old, next) => !next.visible && (next.brief || !old.visible));
 
 function ChatSession({ visible, intent, items, snapshot, settings, keys, onSetup }: {
   visible: boolean; intent: ChatIntent | null; items: Instrument[]; snapshot: Snapshot;
@@ -56,18 +57,41 @@ function ChatSession({ visible, intent, items, snapshot, settings, keys, onSetup
 
 export default function Home() {
   const { s, color } = useAppTheme();
-  const { model, ready, phase, notice, refresh, saveItems, configure, choosePortfolioPage, restore } = useSignal();
   const [restores, setRestores] = useState(0);
-  const [{ tab, visited }, navigate] = useState<{ tab: Tab; visited: Tab[] }>({ tab: 'Brief', visited: ['Brief'] });
+  const [{ tab, mounted }, navigate] = useState<{ tab: Tab; mounted: Tab[] }>({ tab: 'Brief', mounted: ['Brief'] });
   const go = useCallback((next: Tab) => {
     Keyboard.dismiss();
-    navigate((old) => old.tab === next ? old : { tab: next, visited: old.visited.includes(next) ? old.visited : [...old.visited, next] });
+    navigate((old) => old.tab === next ? old : { tab: next, mounted: old.mounted.includes(next) ? old.mounted : [...old.mounted, next] });
   }, []);
   const [intent, setIntent] = useState<ChatIntent | null>(null);
   const [editor, edit] = useState<{ kind: 'Portfolio' | 'Watchlist'; item?: Instrument } | null>(null);
   const [selected, select] = useState(''),
     [detailKind, setDetailKind] = useState<'Portfolio' | 'Watchlist'>('Portfolio');
+  const { model, ready, phase, notice, refresh, saveItems, configure, choosePortfolioPage, restore } =
+    useSignal(tab === 'Brief' || tab === 'Chat' || !!selected);
   const { items, snapshot, settings, keys, keysStatus, used } = model;
+  // Build one first screenful between network responses. A tap can always open a
+  // tab directly, including before the cached brief has had an idle frame.
+  const canPrepare = ready && !!phase && !selected && !editor && tab !== 'Chat' && tab !== 'Settings';
+  const nextList = canPrepare && (['Portfolio', 'Watchlist'] as const).find(name => !mounted.includes(name) &&
+    items.some(item => name === 'Portfolio' ? item.position : item.watched));
+  useEffect(() => {
+    if (!nextList || typeof requestIdleCallback !== 'function' || typeof cancelIdleCallback !== 'function') return;
+    let idle: number | undefined;
+    const frame = requestAnimationFrame(() => {
+      try {
+        idle = requestIdleCallback(() => {
+          if (AppState.currentState === 'background' || AppState.currentState === 'inactive') return;
+          startTransition(() => navigate(old => old.mounted.includes(nextList) ? old :
+            { ...old, mounted: [...old.mounted, nextList] }));
+        });
+      } catch { /* Navigation still mounts the list if the native idle scheduler is unavailable. */ }
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      if (idle !== undefined) cancelIdleCallback(idle);
+    };
+  }, [nextList]);
   const providerReady = keysStatus === 'ready';
   const schedule = useDailySchedule(ready, settings.dailyRefresh);
   const openRecap = useCallback((closeDay: string) => {
@@ -141,15 +165,16 @@ export default function Home() {
         )}
       </View>
       <View style={{ flex: 1 }}>
-        {dataTabs.filter((name) => visited.includes(name)).map((name) => {
+        <BriefVisibility.Provider value={tab === 'Brief' && !selected && !editor}>
+        {dataTabs.filter((name) => mounted.includes(name)).map((name) => {
           const visible = tab === name;
           const active = visible && !selected && !editor;
           return <View key={name} style={[StyleSheet.absoluteFill, !visible && { opacity: 0 }]}
             pointerEvents={visible ? 'auto' : 'none'} aria-hidden={!visible}
             importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}>
-            <TabContents visible={active}>
+            <TabContents visible={active} brief={name === 'Brief'}>
               {name === 'Brief' && ready ? (
-                <BriefView key={restores} active={active} snapshot={snapshot} items={items} hasAi={!!settings.model && (!providerReady || !!keys.qwen)}
+                <BriefView key={restores} snapshot={snapshot} items={items} hasAi={!!settings.model && (!providerReady || !!keys.qwen)}
                   eventSettings={settings} eventKey={keys.qwen} onSetup={setup} onDiscuss={discuss} notice={notice} onRefresh={refresh} />
               ) : ready && name !== 'Brief' ? (
                 <Positions key={restores} items={items} quotes={snapshot.quotes} holding={name === 'Portfolio'}
@@ -166,6 +191,7 @@ export default function Home() {
             </TabContents>
           </View>;
         })}
+        </BriefVisibility.Provider>
         {tab === 'Settings' && <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.body}>
           <Text style={s.title}>Settings</Text>
           {!!notice && <Text style={s.small} accessibilityLiveRegion="polite">{notice}</Text>}
@@ -176,7 +202,7 @@ export default function Home() {
             }} /></>
             : keysStatus !== 'error' && <ActivityIndicator color={color.green} />}
         </ScrollView>}
-        {ready && providerReady && visited.includes('Chat') && <ChatSession key={restores} visible={tab === 'Chat'} intent={intent}
+        {ready && providerReady && mounted.includes('Chat') && <ChatSession key={restores} visible={tab === 'Chat'} intent={intent}
           items={items} snapshot={snapshot} settings={settings} keys={keys} onSetup={setup} />}
         {tab === 'Chat' && !providerReady && (keysStatus === 'error' ? <View style={s.body}><Text style={s.small}>{notice}</Text></View> :
           <ActivityIndicator color={color.green} />)}
