@@ -2,7 +2,7 @@
 
 Track a USD portfolio, see which holdings moved the day, and read a market brief built around the companies you own or follow.
 
-📲 **[Download Signal.ai 1.0.15 for Android (.apk)](https://github.com/Jon8652/Signal.ai/releases/download/v1.0.15/Signal.ai-1.0.15.apk)** · [Release notes and checksum](https://github.com/Jon8652/Signal.ai/releases/tag/v1.0.15)
+📲 **[Download the latest Signal.ai APK for Android](https://github.com/Jon8652/Signal.ai/releases/latest/download/Signal.ai.apk)** · [Release notes and checksum](https://github.com/Jon8652/Signal.ai/releases/latest)
 
 Open the download on your phone and tap **Install**. If Signal or Signal.ai is already on the phone, tap **Update** to keep your portfolio and settings. If Android asks, allow the browser or file manager you used to install this app.
 
