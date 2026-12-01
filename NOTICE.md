@@ -4,7 +4,7 @@ Signal.ai builds on **Signal**, the React Native and Expo market-intelligence ap
 
 ## Inherited material
 
-The upstream copyright notice reads **Copyright (c) 2025 Signal**. The six PNG files in `assets/images/`, including the launcher artwork, and both editor settings files in `.vscode/` match the reference revision. The project also shares Expo setup and app entry-point history with upstream. Its MIT license covers inherited material wherever it appears, including within a file that has since been edited. [Original MIT license](LICENSES/Upstream-MIT.txt)
+The upstream copyright notice reads **Copyright (c) 2025 Signal**. Six PNG files in `assets/images/`, including the original logo, and both editor settings files in `.vscode/` match the reference revision. The Signal.ai launcher and splash artwork in `assets/images/signal-ai.png` adapts that logo with an updated wordmark. The project also shares Expo setup and app entry-point history with upstream. Its MIT license covers inherited material wherever it appears, including within a file that has since been edited. [Original MIT license](LICENSES/Upstream-MIT.txt)
 
 ## Signal.ai contributions
 

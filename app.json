@@ -4,7 +4,7 @@
     "slug": "signal-ai",
     "version": "1.0.15",
     "orientation": "portrait",
-    "icon": "./assets/images/logo.png",
+    "icon": "./assets/images/signal-ai.png",
     "scheme": "signal",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": false,
@@ -17,14 +17,14 @@
       "allowBackup": false,
       "adaptiveIcon": {
         "backgroundColor": "#ffffff",
-        "foregroundImage": "./assets/images/logo.png"
+        "foregroundImage": "./assets/images/signal-ai.png"
       },
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false
     },
     "web": {
       "output": "static",
-      "favicon": "./assets/images/logo.png"
+      "favicon": "./assets/images/signal-ai.png"
     },
     "plugins": [
       "./plugins/with-market-cache.cjs",
@@ -33,7 +33,7 @@
       [
         "expo-splash-screen",
         {
-          "image": "./assets/images/logo.png",
+          "image": "./assets/images/signal-ai.png",
           "imageWidth": 200,
           "resizeMode": "contain",
           "backgroundColor": "#ffffff",
