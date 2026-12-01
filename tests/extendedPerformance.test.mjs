@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { addExtendedQuotes, parseRobinhoodExtended, parseYahooExtendedPage, visibleExtended } from '../lib/extendedQuotes.ts';
 import { performanceFromChart } from '../lib/stockPerformance.ts';
 import { parseCnbc } from '../lib/quotes.ts';
+import { portfolioSummary } from '../lib/portfolio.ts';
 
 const nvda = { symbol: 'NVDA', name: 'NVIDIA', exchange: 'NASDAQ', currency: 'USD' };
 const t = (s) => Date.parse(s);
@@ -71,6 +72,32 @@ test('a fresh batch trade preserves regular valuation and avoids a second provid
     assert.equal(quotes.NVDA.extended, undefined);
     assert.equal(requests.length, 1);
   } finally { globalThis.fetch = before; }
+});
+
+test('a past after-hours print is recovered, survives an offline restart and yields to a newer pre-market print', async (context) => {
+  const holding = { ...nvda, position: { shares: '2', average: '140' } };
+  const post = t('2026-11-30T17:40:00-05:00'), pre = t('2026-12-01T07:15:00-05:00');
+  const row = { symbol: 'NVDA', state: 'active', has_traded: true, last_non_reg_trade_price: '161',
+    last_non_reg_trade_price_source: 'nls', venue_last_non_reg_trade_time: new Date(post).toISOString() };
+  const fetchBatch = context.mock.method(globalThis, 'fetch', async () => Response.json({ results: [row] }));
+  const offline = async () => { throw Error('offline'); };
+  let quotes = { NVDA: { ...regular, lastClose: { day: '2026-11-30', price: 160 } } };
+  const snapshot = now => {
+    const card = portfolioSummary([holding], quotes, now).overnight;
+    return [card.coverage, card.rows[0].tradeSession, card.value.toString(), card.gain.toString()];
+  };
+  await addExtendedQuotes([holding], quotes, night, undefined, offline);
+  assert.equal(quotes.NVDA.extended, undefined, 'an earlier session is not advertised as a live overnight print');
+  assert.deepEqual(snapshot(night), ['1 overnight', 'After-hours', '322', '2']);
+  quotes = JSON.parse(JSON.stringify(quotes));
+  fetchBatch.mock.mockImplementation(offline);
+  await addExtendedQuotes([holding], quotes, night + 60000, undefined, offline);
+  assert.deepEqual(snapshot(night + 60000), ['1 overnight', 'After-hours', '322', '2']);
+  const html = page({ ...identity, postMarketPrice: 161, postMarketTime: post / 1000,
+    preMarketPrice: 158, preMarketTime: pre / 1000 });
+  await addExtendedQuotes([holding], quotes, pre, undefined, async () => html);
+  assert.equal(visibleExtended(holding, quotes.NVDA, pre).session, 'Pre-market');
+  assert.deepEqual(snapshot(pre), ['1 overnight', 'Pre-market', '316', '-4']);
 });
 
 test('date-only CNBC observations before the open retain the correct prior regular close', () => {

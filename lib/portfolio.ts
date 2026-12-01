@@ -59,7 +59,8 @@ export function portfolioSummary(items: Instrument[], quotes: Record<string, Quo
     const shares = item.position!.shares;
     const price = intraday || (night?.price ?? close ?? null);
     const kind = intraday ? 'intraday' as const : night ? 'overnight' as const : close ? 'close' as const : 'missing' as const;
-    return { symbol: item.symbol, shares, kind, open, price, close: close ?? null, closeDay, tradeAt: intraday ? q.at : night?.at, olderClose,
+    return { symbol: item.symbol, shares, kind, open, price, close: close ?? null, closeDay, tradeAt: intraday ? q.at : night?.at,
+      tradeSession: night ? night.session ?? 'Overnight' : undefined, olderClose,
       value: price === null ? null : new Decimal(shares).times(price) };
   });
   const missingSymbols = rows.filter((r) => r.value === null).map((r) => r.symbol);

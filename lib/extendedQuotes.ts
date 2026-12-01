@@ -5,6 +5,7 @@ import { readYahooQuotePage as fetchQuoteHtml } from './yahooQuotePage.ts';
 import { marketClock } from './marketClock.ts';
 
 type Extended = NonNullable<Quote['extended']>;
+type BasketTrade = NonNullable<NonNullable<Quote['overnight']>['trade']>;
 type Raw = Record<string, unknown>;
 export function overnightDay(now: number) {
   const clock = marketClock(now, 'America/New_York');
@@ -22,7 +23,7 @@ function sessionAt(time: number) {
   }
   if (weekday && minute < 4 * 60) return { session: 'Overnight' as const, day: date, date };
   if (weekday && minute < 570) return { session: 'Pre-market' as const, day: date, date };
-  if (weekday && minute >= 16 * 60 && minute < 20 * 60) return { session: 'After-hours' as const, day: date, date };
+  if (weekday && minute >= 16 * 60 && minute < 20 * 60) return { session: 'After-hours' as const, day: overnightDay(time), date };
   return null;
 }
 function eligible(listing: Listing) {
@@ -33,10 +34,11 @@ function current(session: Extended['session'], at: number, now: number) {
   const live = sessionAt(now), trade = sessionAt(at);
   return !!live && session === live.session && trade?.session === session && live.day === trade.day;
 }
-function matchesNight(at: number, day: string, now: number) {
-  if (!Number.isFinite(at) || at <= 0 || at > now + 60000) return false;
-  const period = sessionAt(at);
-  return period?.session === 'Overnight' && period.day === day;
+function matchesBasket(trade: BasketTrade, day: string, now: number) {
+  if (!price(trade.price) || !Number.isFinite(trade.at) || trade.at <= 0 || trade.at > now + 60000) return false;
+  const period = sessionAt(trade.at);
+  // Older installs saved only true overnight prints in an unlabelled mark.
+  return period?.day === day && period.session === (trade.session ?? 'Overnight');
 }
 
 export function overnightInputs(item: Listing, quote: Quote | undefined, day: string, now: number) {
@@ -56,9 +58,12 @@ export function overnightInputs(item: Listing, quote: Quote | undefined, day: st
     Number.isFinite(quote.checked) && overnightDay(quote.checked) === day;
   const olderClose = !!dated && !targetPrevious && !scoped && !newlyReported &&
     (dated.previous ? dated.day < day : dated.day < expected.toISOString().slice(0, 10));
-  const candidates = [mark?.trade, quote.extended?.session === 'Overnight' ? quote.extended : undefined];
-  const trade = eligible(item) ? candidates.filter((q) => q && price(q.price) && matchesNight(q.at, day, now))
-    .sort((a, b) => b!.at - a!.at)[0] : undefined;
+  let trade: BasketTrade | undefined;
+  if (eligible(item)) {
+    for (const candidate of [mark?.trade, quote.extended]) {
+      if (candidate && (!trade || candidate.at > trade.at) && matchesBasket(candidate, day, now)) trade = candidate;
+    }
+  }
   return { close, closeDay, olderClose, trade };
 }
 export function visibleExtended(listing: Listing, quote?: Quote, now = Date.now()) {
@@ -96,7 +101,7 @@ function yahooTrades(html: string, listing: Listing, now: number, day: string) {
           if (!value) continue;
           const trade = { session, price: value, at, source: 'Yahoo Finance', url: 'https://finance.yahoo.com/quote/' + encodeURIComponent(yahooSymbol(listing.symbol)) + '/' };
           if (current(session, at, now) && (!latest || at > latest.at)) latest = trade;
-          if (session === 'Overnight' && matchesNight(at, day, now) && (!overnight || at > overnight.at)) overnight = trade;
+          if (matchesBasket(trade, day, now) && (!overnight || at > overnight.at)) overnight = trade;
         }
       }
     } catch { /* Other embedded datasets or a changed page format cannot supply a price. */ }
@@ -106,16 +111,21 @@ function yahooTrades(html: string, listing: Listing, now: number, day: string) {
 export function parseYahooExtendedPage(html: string, listing: Listing, now: number): Extended | undefined {
   return yahooTrades(html, listing, now, overnightDay(now)).latest;
 }
-export function parseRobinhoodExtended(row: Raw, listing: Listing, now: number): Extended | undefined {
+function robinhoodBasketTrade(row: Raw, listing: Listing, now: number, day: string): Extended | undefined {
   if (!eligible(listing) || row.symbol !== listing.symbol || row.state !== 'active' || row.trading_halted || row.has_traded !== true) return;
   const value = price(row.last_non_reg_trade_price);
   const stamp = String(row.venue_last_non_reg_trade_time);
   if (!value || !/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(stamp)) return;
   const at = Date.parse(stamp.replace(/(\.\d{3})\d+(?=Z$)/, '$1'));
-  const session = Number.isFinite(at) ? sessionAt(at)?.session : undefined;
-  if (!session || !current(session, at, now)) return;
+  const period = Number.isFinite(at) && at > 0 && at <= now + 60000 ? sessionAt(at) : undefined;
+  if (!period || period.day !== day) return;
+  const { session } = period;
   if (session === 'Overnight' && !/boats|blue.?ocean|bruce|overnight/i.test(String(row.last_non_reg_trade_price_source))) return;
   return { session, price: value, at, source: 'Robinhood', url: 'https://robinhood.com/us/en/stocks/' + encodeURIComponent(listing.symbol) + '/' };
+}
+export function parseRobinhoodExtended(row: Raw, listing: Listing, now: number): Extended | undefined {
+  const trade = robinhoodBasketTrade(row, listing, now, overnightDay(now));
+  return trade && current(trade.session, trade.at, now) ? trade : undefined;
 }
 
 async function fetchPriorClose(item: Listing, day: string, now: number, signal?: AbortSignal) {
@@ -186,8 +196,7 @@ export async function addExtendedQuotes(items: (Listing | Instrument)[], quotes:
     if (!trade || (q.extended && trade.at < q.extended.at)) return;
     const candidate = { ...q, extended: { ...trade, checked: now } };
     if (visibleExtended(item, candidate, now)) quotes[item.symbol] = candidate;
-    if (held.has(item.symbol) && trade.session === 'Overnight' && matchesNight(trade.at, day, now) &&
-        trade.at >= (quotes[item.symbol].overnight?.trade?.at ?? 0)) updateMark(item, { trade });
+    if (held.has(item.symbol) && trade.at >= (quotes[item.symbol].overnight?.trade?.at ?? 0)) updateMark(item, { trade });
   }
   for (let i = 0; i < selected.length; i += 25) {
     const batch = selected.slice(i, i + 25);
@@ -197,18 +206,18 @@ export async function addExtendedQuotes(items: (Listing | Instrument)[], quotes:
       const result = JSON.parse(await request(url, { signal, headers: { Accept: 'application/json' } }, 5000));
       for (const row of result.results ?? []) {
         const listing = batch.find((item) => item.symbol === row?.symbol);
-        if (listing) save(listing, parseRobinhoodExtended(row, listing, now));
+        if (listing) save(listing, robinhoodBasketTrade(row, listing, now, day));
       }
     } catch { /* The public publisher page is an independent source. */ }
   }
   const liveMissing = new Set(selected.filter((i) => now - (quotes[i.symbol].extended?.at ?? 0) > 15 * 60000).map((i) => i.symbol));
-  const nightHasEnded = active?.session !== 'Overnight' && marketClock(now, 'America/New_York').date === day;
+  const nightHasEnded = !active && marketClock(now, 'America/New_York').date === day;
   function needsCompletedNight(item: Listing) {
     if (!quotes[item.symbol] || !held.has(item.symbol) || !eligible(item) || !nightHasEnded) return false;
     const checked = quotes[item.symbol].overnight?.checked;
     if (!checked) return true;
     const when = marketClock(checked, 'America/New_York');
-    return when.date !== day || when.minute < 4 * 60;
+    return when.date !== day || when.minute < 570;
   }
   const remaining = items.filter((item) => liveMissing.has(item.symbol) || needsCompletedNight(item));
   await mapLimit(remaining, 4, async (listing) => {

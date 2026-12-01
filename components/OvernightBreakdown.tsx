@@ -30,7 +30,7 @@ export function OvernightBreakdown({ overnight, privateMode, onClose }: {
             <Text style={s.sub}>{row.value ? priceText(row.value) : '—'}</Text></View>
           <Text style={s.text}>{row.price == null ? 'Awaiting a verified price' :
             row.shares + ' shares × ' + priceText(row.price)}</Text>
-          {row.kind === 'overnight' && <Text style={s.small}>Overnight trade{row.tradeAt ? ' · ' + labelTime(row.tradeAt) : ''}</Text>}
+          {row.kind === 'overnight' && <Text style={s.small}>{row.tradeSession} trade · {labelTime(row.tradeAt!)}</Text>}
           {row.kind === 'intraday' && <Text style={s.small}>Intraday trade · {labelTime(row.tradeAt!)}</Text>}
           {row.close != null && <Text style={s.small}>Last close · {priceText(row.close)}{row.closeDay ? ' · ' + row.closeDay : ''}</Text>}
         </View>}

@@ -173,8 +173,10 @@ function positionEvidence(items: Instrument[], quotes: Record<string, ChatQuote>
       if (row.kind !== 'overnight') continue;
       const q = quotes[row.symbol];
       const trade = [q.overnight?.trade, q.extended].find((v) => v && v.at === row.tradeAt && v.price === row.price);
-      if (trade) trades.push({ label: row.symbol + ' · overnight trade', url: trade.url,
-        page: { title: row.symbol + ' · overnight trade', at: trade.at, publisher: trade.source } });
+      if (trade) {
+        const label = row.symbol + ' · ' + row.tradeSession!.toLowerCase() + ' trade';
+        trades.push({ label, url: trade.url, page: { title: label, at: trade.at, publisher: trade.source } });
+      }
     }
     const coverage = [n.coverage, n.missingSymbols.length ? n.missingSymbols.length + ' unpriced' : ''].filter(Boolean).join(' · ');
     summary.push({ label: n.label + ' value · ' + n.day, detail: (n.value ? priceText(n.value) : 'Total unavailable') +

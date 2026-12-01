@@ -17,6 +17,47 @@ function sample() {
   return { items, quotes };
 }
 
+test('META and SOFI after-hours prints count once each, with the same prices used for value and P/L', () => {
+  const { items, quotes } = sample();
+  const closeDay = '2026-12-01', evening = t('2026-12-01T22:40:00Z');
+  const held = items.filter(i => ['META', 'SOFI', 'BYDDY'].includes(i.symbol));
+  held.find(i => i.symbol === 'META').position.shares = '2';
+  for (const [symbol, close, after] of [['META', 647.97, 645.98], ['SOFI', 13.85, 13.80], ['BYDDY', 10, null]]) {
+    Object.assign(quotes[symbol], { daily: false, at: t(closeDay + 'T21:00:00Z'), price: close,
+      lastClose: { day: closeDay, price: close }, checked: evening });
+    if (after) quotes[symbol].extended = { session: 'After-hours', at: evening - 60000, price: after,
+      source: 'Robinhood', url: 'https://robinhood.com/us/en/stocks/' + symbol + '/' };
+  }
+  const card = portfolioSummary(held, quotes, evening).overnight;
+  assert.equal(card.day, '2026-12-02');
+  assert.equal(card.coverage, '2 overnight · 1 at close');
+  assert.equal(card.value.toString(), '2181.96');
+  assert.equal(card.gain.toString(), '-6.48');
+  assert.deepEqual(card.rows.map(r => [r.symbol, r.kind, r.tradeSession, r.price]), [
+    ['META', 'overnight', 'After-hours', 645.98], ['SOFI', 'overnight', 'After-hours', 13.80], ['BYDDY', 'close', undefined, 10],
+  ]);
+});
+
+test('a single holding rolls from Friday after-hours to Sunday night to Monday pre-market, then intraday', () => {
+  const { items, quotes } = sample(), item = items.find(i => i.symbol === 'META'), q = quotes.META;
+  const fri = t('2026-12-04T18:00:00-05:00'), sun = t('2026-12-06T21:00:00-05:00'), mon = t('2026-12-07T08:00:00-05:00');
+  Object.assign(q, { at: t('2026-12-04'), price: 100, checked: fri });
+  const report = at => portfolioSummary([item], quotes, at).overnight;
+  q.extended = { ...overnight, session: 'After-hours', price: 101, at: fri };
+  assert.equal(report(fri).rows[0].price, 101);
+  assert.equal(report(sun).rows[0].price, 101);
+  q.overnight = { day: '2026-12-07', close: 100, trade: { price: 103, at: sun, source: 'Yahoo Finance', url: overnight.url } };
+  assert.equal(report(mon).rows[0].price, 103, 'old-format overnight marks still work');
+  q.extended = { ...q.extended, session: 'Pre-market', price: 104, at: mon };
+  assert.equal(report(mon).coverage, '1 overnight');
+  assert.equal(report(mon).rows[0].price, 104, 'newest eligible print wins across caches');
+  const open = t('2026-12-07T09:35:00-05:00');
+  Object.assign(q, { daily: false, price: 106, previous: 100, at: open });
+  assert.equal(report(open).coverage, '1 intraday');
+  assert.equal(report(open).rows[0].price, 106);
+  assert.equal(report(t('2026-12-07T17:40:00-05:00')).coverage, '0 overnight · 1 at close');
+});
+
 test('overnight basket weights all seven holdings by shares and close fallbacks have zero session P/L', () => {
   const { items, quotes } = sample();
   quotes.NVDA.extended = overnight;

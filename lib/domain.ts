@@ -7,6 +7,7 @@ export type Instrument = Listing & {
   watched: boolean;
   position?: { shares: string; average: string; addedAt?: number };
 };
+type ExtendedSession = 'Overnight' | 'Pre-market' | 'After-hours';
 export type Quote = {
   exchange?: string;
   // A previous-close field identifies the session it precedes when the provider omits its own date.
@@ -15,10 +16,10 @@ export type Quote = {
     day: string;
     close?: number;
     closeDay?: string;
-    trade?: { price: number; at: number; source: string; url: string };
+    trade?: { session?: ExtendedSession; price: number; at: number; source: string; url: string };
     checked?: number;
   };
-  extended?: { session: 'Overnight' | 'Pre-market' | 'After-hours'; price: number; at: number; checked?: number; source: string; url: string };
+  extended?: { session: ExtendedSession; price: number; at: number; checked?: number; source: string; url: string };
   symbol: string;
   price: number;
   previous: number | null;
