@@ -1,6 +1,5 @@
 import { AppRegistry, DeviceEventEmitter, Platform } from 'react-native';
 import { dailyRefreshModule } from './dailySchedule';
-import { runBackgroundRefresh } from './signalRefresh';
 
 if (Platform.OS === 'android') {
   const task = (close: boolean) => async ({ token, day }: { token: string; day?: string }) => {
@@ -17,7 +16,10 @@ if (Platform.OS === 'android') {
         if (close && day) {
           const { notifyUsClose } = await import('./closeRecapService');
           succeeded = await notifyUsClose(day, token, controller.signal);
-        } else if (!close) succeeded = (await runBackgroundRefresh(controller.signal)) !== 'failed';
+        } else if (!close) {
+          const { runBackgroundRefresh } = await import('./signalRefresh');
+          succeeded = controller.signal.aborted || (await runBackgroundRefresh(controller.signal)) !== 'failed';
+        }
       }
     } catch {
       // WorkManager handles a failed attempt with bounded backoff.

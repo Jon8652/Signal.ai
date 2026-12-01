@@ -67,16 +67,23 @@ export async function getBrief(
   previous?: Brief,
   onSourcesReady?: (brief: Brief) => Promise<void>,
   signal?: AbortSignal,
+  automaticOpen = false,
 ): Promise<Brief> {
   const mode = settings.newsMode ?? 'normal';
   const stories: Story[] = [];
   const coverage: Record<string, string> = {};
   const groups: (Listing | undefined)[] = [undefined, ...listings];
   checkActive(signal);
-  const feeds = await Promise.allSettled([...feedsForMode(mode), yahooHeadlines(listings)].map((feed) => readFeed(feed, mode, signal)));
-  const candidates = feeds.flatMap((feed) => feed.status === 'fulfilled' ? feed.value : []);
+  const feedUrls = [...feedsForMode(mode), yahooHeadlines(listings)];
+  // Keep all sources. On automatic opens, avoid fourteen RSS responses arriving
+  // together while Android mounts the first tabs and the JS thread parses XML.
+  const feeds = await mapLimit(feedUrls, automaticOpen ? 4 : feedUrls.length, async feed => {
+    checkActive(signal);
+    return readFeed(feed, mode, signal).catch(() => null);
+  });
+  const candidates = feeds.flatMap(feed => feed ?? []);
   const publisherHints = new Map(candidates.filter((c) => c.publisherFeed).map((candidate) => [candidate.url, candidate]));
-  const feedAvailable = feeds.some((feed) => feed.status === 'fulfilled');
+  const feedAvailable = feeds.some(feed => feed !== null);
   const pages = new Map<string, Promise<Story | null>>();
   const saved = previous && reviewSavedBriefs([previous], listings, mode)[0];
   const checked = Date.now();

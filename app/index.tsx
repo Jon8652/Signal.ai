@@ -67,7 +67,8 @@ export default function Home() {
   const [editor, edit] = useState<{ kind: 'Portfolio' | 'Watchlist'; item?: Instrument } | null>(null);
   const [selected, select] = useState(''),
     [detailKind, setDetailKind] = useState<'Portfolio' | 'Watchlist'>('Portfolio');
-  const { items, snapshot, settings, keys, used } = model;
+  const { items, snapshot, settings, keys, keysStatus, used } = model;
+  const providerReady = keysStatus === 'ready';
   const schedule = useDailySchedule(ready, settings.dailyRefresh);
   const openRecap = useCallback((closeDay: string) => {
     edit(null); select(''); setIntent({ closeDay }); go('Chat');
@@ -148,7 +149,7 @@ export default function Home() {
             importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}>
             <TabContents visible={active}>
               {name === 'Brief' && ready ? (
-                <BriefView key={restores} active={active} snapshot={snapshot} items={items} hasAi={!!keys.qwen && !!settings.model}
+                <BriefView key={restores} active={active} snapshot={snapshot} items={items} hasAi={!!settings.model && (!providerReady || !!keys.qwen)}
                   eventSettings={settings} eventKey={keys.qwen} onSetup={setup} onDiscuss={discuss} notice={notice} onRefresh={refresh} />
               ) : ready && name !== 'Brief' ? (
                 <Positions key={restores} items={items} quotes={snapshot.quotes} holding={name === 'Portfolio'}
@@ -168,16 +169,17 @@ export default function Home() {
         {tab === 'Settings' && <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.body}>
           <Text style={s.title}>Settings</Text>
           {!!notice && <Text style={s.small} accessibilityLiveRegion="polite">{notice}</Text>}
-          {ready ? <><Settings key={restores} initial={settings} keys={keys} used={used} schedule={schedule} onSave={configure} />
+          {ready && providerReady ? <><Settings key={restores} initial={settings} keys={keys} used={used} schedule={schedule} onSave={configure} />
             <IssuerSources items={items} onSave={saveItems}/>
             <BackupCard data={model} onRestore={async (data) => {
               await restore(data); setIntent(null); setRestores(n => n + 1);
             }} /></>
-            : <ActivityIndicator color={color.green} />}
+            : keysStatus !== 'error' && <ActivityIndicator color={color.green} />}
         </ScrollView>}
-        {ready && visited.includes('Chat') && <ChatSession key={restores} visible={tab === 'Chat'} intent={intent}
+        {ready && providerReady && visited.includes('Chat') && <ChatSession key={restores} visible={tab === 'Chat'} intent={intent}
           items={items} snapshot={snapshot} settings={settings} keys={keys} onSetup={setup} />}
-        {!ready && tab === 'Chat' && <ActivityIndicator color={color.green} />}
+        {tab === 'Chat' && !providerReady && (keysStatus === 'error' ? <View style={s.body}><Text style={s.small}>{notice}</Text></View> :
+          <ActivityIndicator color={color.green} />)}
       </View>
       <View
         style={{

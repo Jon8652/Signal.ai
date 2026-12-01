@@ -46,8 +46,10 @@ export function createSnapshotStore(storage: Storage, prefix: string, recover: (
     }
     return index!;
   }
-  async function load(mode?: NewsMode, now = Date.now()): Promise<Snapshot> {
-    const active = await current();
+  async function load(requestedMode?: NewsMode | Promise<NewsMode>, now = Date.now()): Promise<Snapshot> {
+    // Start the index read alongside startup preferences. Only materialize briefs
+    // after learning the saved news mode, including on a weekend.
+    const [active, mode] = await Promise.all([current(), requestedMode]);
     const { version: _version, briefs, ...rest } = active;
     const ids = mode ? visibleBriefHistory(briefs.filter((id) => id.startsWith(rowPrefix + mode + '/'))
       .map((id) => ({ id, day: id.slice(id.lastIndexOf('/') + 1), newsMode: mode })), mode, now).map((b) => b.id) : briefs;

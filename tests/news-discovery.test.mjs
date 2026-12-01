@@ -5,15 +5,44 @@ import { examples, defaultSettings } from '../lib/domain.ts';
 
 // Exercise the APK's getBrief entry point using local HTTP fixtures in place of
 // React Native's transport and Qwen. No credentials or network are needed.
+const code = (body) => ({ url: 'data:text/javascript,' + encodeURIComponent(body), shortCircuit: true });
+const hooks = registerHooks({ resolve(spec, context, next) {
+  if (spec === 'react-native') return code('export const Platform={OS:"android"}');
+  if (spec === 'expo/fetch') return code('export const fetch=(...args)=>globalThis.fetch(...args)');
+  if (spec === './aiClient') return code('export const complete=(...args)=>globalThis.newsTestQwen(...args)');
+  if (context.parentURL?.includes('/lib/') && spec.startsWith('.') && !spec.endsWith('.ts')) return next(spec + '.ts', context);
+  return next(spec, context);
+} });
+test.after(() => hooks.deregister());
+const { getBrief } = await import('../lib/news.ts');
+
+test('automatic opens check the same publisher feeds with at most four outstanding requests', async (t) => {
+  const { feedsForMode } = await import('../lib/openNews.ts');
+  const { yahooHeadlines } = await import('../lib/newsDiscovery.ts');
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  for (const mode of ['strict', 'normal', 'flexible']) {
+    const urls = [...feedsForMode(mode), yahooHeadlines([])];
+    for (const automatic of [true, false]) {
+      let active = 0, peak = 0;
+      const visited = [];
+      globalThis.fetch = async (address) => {
+        if (urls.includes(address)) {
+          visited.push(address);
+          peak = Math.max(peak, ++active);
+          await new Promise(resolve => setImmediate(resolve));
+          active--;
+        }
+        return { ok: true, text: async () => '<rss><channel><title>Empty</title></channel></rss>' };
+      };
+      await getBrief([], { ...defaultSettings, newsMode: mode }, '', undefined, undefined, undefined, automatic);
+      assert.deepEqual(visited, urls);
+      assert.equal(peak, automatic ? 4 : urls.length, mode);
+    }
+  }
+});
+
 test('a ticker feed publishes a verified first pass and retains in-window cached news when Qwen is empty', async () => {
-  const code = (body) => ({ url: 'data:text/javascript,' + encodeURIComponent(body), shortCircuit: true });
-  const hooks = registerHooks({ resolve(spec, context, next) {
-    if (spec === 'react-native') return code('export const Platform={OS:"android"}');
-    if (spec === 'expo/fetch') return code('export const fetch=(...args)=>globalThis.fetch(...args)');
-    if (spec === './aiClient') return code('export const complete=(...args)=>globalThis.newsTestQwen(...args)');
-    if (context.parentURL?.includes('/lib/') && spec.startsWith('.') && !spec.endsWith('.ts')) return next(spec + '.ts', context);
-    return next(spec, context);
-  } });
   const originalFetch = globalThis.fetch;
   try {
     const listing = examples.find((i) => i.symbol === 'NIO');
@@ -41,7 +70,6 @@ test('a ticker feed publishes a verified first pass and retains in-window cached
       }
       return { ok: true, status: 200, headers: new Headers({ 'content-type': type }), url: address, text: async () => body };
     };
-    const { getBrief } = await import('../lib/news.ts');
     const brief = await getBrief([listing], { ...defaultSettings, model: 'fixture' }, 'fixture', previous, async (first) => {
       early = true;
       assert.deepEqual(first.stories.map((story) => story.title), [title, previous.stories[0].title]);
@@ -57,6 +85,5 @@ test('a ticker feed publishes a verified first pass and retains in-window cached
   } finally {
     globalThis.fetch = originalFetch;
     delete globalThis.newsTestQwen;
-    hooks.deregister();
   }
 });

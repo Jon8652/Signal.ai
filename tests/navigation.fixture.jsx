@@ -14,6 +14,14 @@ const now = Date.parse('2026-12-01T16:10:00Z');
 Date.now = () => now;
 const history = [];
 const scenario = new URLSearchParams(location.search);
+if (scenario.has('slowKeys')) {
+  const keysReady = new Promise(resolve => { window.releaseNavigationKeys = resolve; });
+  webSecureStore.getValueWithKeyAsync = async key => {
+    await keysReady;
+    return key.startsWith('signal.ai.') ? 'saved-fixture-key' : null;
+  };
+  localStorage.setItem(prefix + 'settings', JSON.stringify({ newsMode: 'normal', model: 'fixture-model' }));
+}
 if (scenario.has('longPortfolio')) {
   while (items.length < 28) {
     const symbol = 'ST' + items.length;

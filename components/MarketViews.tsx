@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import { FlatList, Linking, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { FlatList, Linking, Pressable, RefreshControl, Text, useWindowDimensions, View } from 'react-native';
 import {
   labelTime,
   priceText,
@@ -82,6 +82,8 @@ const PositionRow = memo(function PositionRow({ item, quote, holding, value, onO
   </Pressable>;
 });
 
+const positionKey = (row: { item: Instrument }) => row.item.symbol;
+
 export const Positions = memo(function Positions({
   items,
   quotes,
@@ -101,6 +103,7 @@ export const Positions = memo(function Positions({
   onOpen: (i: Instrument) => void;
 } & PortfolioCardPreferences) {
   const { s, color } = useAppTheme();
+  const { height } = useWindowDimensions();
   const { active = true, privateMode = false } = cardPreferences;
   const [showOvernight, setShowOvernight] = useState(false);
   const openOvernight = useCallback(() => setShowOvernight(true), []);
@@ -118,33 +121,38 @@ export const Positions = memo(function Positions({
     return () => clearInterval(timer);
   }, [holding, active]);
   const portfolio = useMemo(() => holding ? portfolioSummary(items, quotes, sessionTime) : null, [holding, items, quotes, sessionTime]);
-  const rows = portfolio?.holdings ?? items.filter((item) => item.watched).map((item) => ({ item, amounts: null }));
+  const rows = useMemo(() => portfolio?.holdings ?? items.filter(item => item.watched).map(item => ({ item, amounts: null })),
+    [portfolio, items]);
+  const renderPosition = useCallback(({ item: { item, amounts } }: { item: (typeof rows)[number] }) => (
+    <View style={{ paddingTop: s.body.gap }}>
+      <PositionRow item={item} quote={quotes[item.symbol]} holding={holding} value={amounts?.value.toNumber()} onOpen={onOpen} />
+    </View>
+  ), [quotes, holding, onOpen, s]);
+  const header = (
+    <View style={{ gap: s.body.gap }}>
+      <Text style={s.title}>{holding ? 'Portfolio' : 'Watchlist'}</Text>
+      {!!notice && <Text style={s.small} accessibilityLiveRegion="polite">{notice}</Text>}
+      {portfolio && <PortfolioCards portfolio={portfolio} onOpen={onOpen} onOpenOvernight={openOvernight} {...cardPreferences} />}
+      {holding && <PortfolioHistoryCard privateMode={privateMode} active={active} now={sessionTime} />}
+      <View style={s.between}>
+        <Text style={s.sub}>{holding ? 'Holdings' : 'Watched stocks'} · {rows.length}</Text>
+        <Button secondary label={holding ? 'Add holding' : 'Add stock'} onPress={onAdd} />
+      </View>
+      {!rows.length && <Card>
+        <Text style={s.text}>{holding ? 'Enter your shares and average purchase price.' : 'Add a listing to follow its price and news.'}</Text>
+      </Card>}
+    </View>
+  );
+  // The portfolio header occupies most of the first screen. Mount its full heatmap
+  // immediately, and let the list fill the rest of the viewport in small batches.
+  const firstRows = Math.max(3, Math.ceil((height - (holding ? 300 : 80)) / 110));
   return (
     <>
-      <ScrollView style={s.page} keyboardShouldPersistTaps="handled" contentContainerStyle={s.body}
-        refreshControl={onRefresh && <RefreshControl refreshing={false} onRefresh={onRefresh} tintColor={color.green} />}>
-        <Text style={s.title}>{holding ? 'Portfolio' : 'Watchlist'}</Text>
-        {!!notice && <Text style={s.small} accessibilityLiveRegion="polite">{notice}</Text>}
-        {portfolio && <PortfolioCards portfolio={portfolio} onOpen={onOpen} onOpenOvernight={openOvernight} {...cardPreferences} />}
-        {holding && <PortfolioHistoryCard privateMode={privateMode} active={active} now={sessionTime} />}
-        <View style={s.between}>
-          <Text style={s.sub}>
-            {holding ? 'Holdings' : 'Watched stocks'} · {rows.length}
-          </Text>
-          <Button secondary label={holding ? 'Add holding' : 'Add stock'} onPress={onAdd} />
-        </View>
-        {!rows.length && (
-          <Card>
-            <Text style={s.text}>
-              {holding
-                ? 'Enter your shares and average purchase price.'
-                : 'Add a listing to follow its price and news.'}
-            </Text>
-          </Card>
-        )}
-        {rows.map(({ item, amounts }) => <PositionRow key={item.symbol} item={item} quote={quotes[item.symbol]}
-          holding={holding} value={amounts?.value.toNumber()} onOpen={onOpen} />)}
-      </ScrollView>
+      <FlatList style={s.page} data={rows} renderItem={renderPosition} keyExtractor={positionKey}
+        keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: s.body.padding, paddingBottom: s.body.paddingBottom }}
+        ListHeaderComponent={header} initialNumToRender={firstRows} maxToRenderPerBatch={4} windowSize={5}
+        removeClippedSubviews={false} refreshControl={onRefresh &&
+          <RefreshControl refreshing={false} onRefresh={onRefresh} tintColor={color.green} />} />
       {portfolio && active && showOvernight && <OvernightBreakdown overnight={portfolio.overnight}
         privateMode={privateMode} onClose={closeOvernight} />}
     </>

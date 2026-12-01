@@ -53,9 +53,6 @@ async function read<T>(key: string, fallback: T): Promise<T> {
   return raw === null ? fallback : (JSON.parse(raw) as T);
 }
 export const loadSettings = async () => restoreSettings(await read<Settings | null>('settings', null));
-export async function loadPortfolioPage(): Promise<PortfolioPage> {
-  return (await AsyncStorage.getItem(prefix + 'portfolioPage')) === 'heatmap' ? 'heatmap' : 'value';
-}
 export const savePortfolioPage = (page: PortfolioPage) => AsyncStorage.setItem(prefix + 'portfolioPage', page);
 export const loadInstruments = () => read<Instrument[]>('instruments', []);
 export const loadPortfolioIndustries = (holdings: Instrument[], signal?: AbortSignal) => loadIndustries(holdings, AsyncStorage, signal);
@@ -65,6 +62,22 @@ const snapshots = createSnapshotStore(AsyncStorage, prefix, async (error) => {
 });
 export const loadSnapshot = snapshots.load;
 export const saveSnapshot = snapshots.save;
+async function readStartupPreferences() {
+  const rows = new Map(await AsyncStorage.multiGet(['settings', 'instruments', 'portfolioPage', 'alphaAttempts'].map(key => prefix + key)));
+  const page: PortfolioPage = rows.get(prefix + 'portfolioPage') === 'heatmap' ? 'heatmap' : 'value';
+  return {
+    settings: restoreSettings(JSON.parse(rows.get(prefix + 'settings') || 'null')),
+    items: JSON.parse(rows.get(prefix + 'instruments') || '[]') as Instrument[],
+    portfolioPage: page,
+    used: recentAttempts(JSON.parse(rows.get(prefix + 'alphaAttempts') || '[]')),
+  };
+}
+
+export async function loadStartupData() {
+  const preferences = readStartupPreferences();
+  const [saved, snapshot] = await Promise.all([preferences, loadSnapshot(preferences.then(p => p.settings.newsMode))]);
+  return { ...saved, snapshot };
+}
 export const loadBackgroundStatus = () => read<BackgroundRefreshStatus>('backgroundStatus', {});
 const backgroundListeners = new Set<() => void>();
 export function subscribeBackgroundStatus(listener: () => void) {
@@ -122,5 +135,9 @@ export const reserveAlpha = makeBudget(
   (times) => AsyncStorage.setItem(prefix + 'alphaAttempts', JSON.stringify(times)),
 );
 export async function alphaUsage() {
-  return (await read<number[]>('alphaAttempts', [])).filter((t) => t > Date.now() - 86400000).length;
+  return recentAttempts(await read<number[]>('alphaAttempts', []));
+}
+function recentAttempts(attempts: number[]) {
+  const cutoff = Date.now() - 86400000;
+  return attempts.filter(t => t > cutoff).length;
 }

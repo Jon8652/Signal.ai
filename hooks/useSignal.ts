@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { defaultSettings, visibleBriefHistory, type Instrument, type Keys, type PortfolioPage, type Settings, type Snapshot } from '../lib/domain';
-import { refreshForeground } from '../lib/signalRefresh';
+import { expediteForegroundRefresh, refreshForeground } from '../lib/signalRefresh';
 import { createBriefReviewer } from '../lib/companyNews';
 import * as store from '../lib/storage';
 
-type Model = { settings: Settings; keys: Keys; items: Instrument[]; snapshot: Snapshot; used: number; portfolioPage: PortfolioPage };
+type Model = { ready: boolean; keysStatus: 'loading' | 'ready' | 'error'; settings: Settings; keys: Keys; items: Instrument[]; snapshot: Snapshot; used: number; portfolioPage: PortfolioPage };
 const initial: Model = {
+  ready: false,
+  keysStatus: 'loading',
   settings: defaultSettings,
   keys: { qwen: '', alpha: '' },
   items: [],
@@ -17,7 +19,6 @@ const initial: Model = {
 export function useSignal() {
   const [model, setModel] = useState(initial),
     [reviewTime, setReviewTime] = useState(Date.now),
-    [ready, setReady] = useState(false),
     [phase, setPhase] = useState(''),
     [notice, say] = useState('');
   const state = useRef(initial),
@@ -31,29 +32,52 @@ export function useSignal() {
     if (mounted.current) setModel(state.current);
   }, []);
   const run = useCallback(async (manual: boolean) => {
-    if (!loaded.current) return;
+    if (!loaded.current) {
+      if (manual) pending.current = true;
+      return;
+    }
     setReviewTime(Date.now());
-    if (active.current) return;
+    if (active.current) {
+      if (manual && !expediteForegroundRefresh(active.current.signal)) pending.current = true;
+      return;
+    }
     try {
       do {
         pending.current = false;
         const controller = new AbortController();
         active.current = controller;
         const version = revision.current;
-        const { items, settings, keys } = state.current;
+        const { items, settings } = state.current;
+        let keys = state.current.keys;
         const valid = () => mounted.current && version === revision.current;
         if (valid()) say('');
         try {
+          // The saved portfolio and brief can be used while Android opens the keystore.
+          if (state.current.keysStatus !== 'ready') {
+            try { keys = await store.readKeys(settings); }
+            catch {
+              if (valid()) {
+                update({ keysStatus: 'error' });
+                say('Your saved API keys could not be opened. Tap Refresh to retry.');
+              }
+              if (!valid()) { manual = true; continue; }
+              return;
+            }
+            if (!valid()) { manual = true; continue; }
+            update({ keys, keysStatus: 'ready' });
+            // A pull during key loading upgrades this pass instead of launching a second one.
+            if (pending.current) { manual = true; pending.current = false; }
+          }
           await refreshForeground({ items, settings, keys }, manual, controller.signal, {
             onPhase: (phase) => { if (valid()) setPhase(phase); },
-            onSnapshot: (snapshot) => { if (valid()) update({ snapshot }); },
+            onSnapshot: (snapshot) => { if (valid() && state.current.snapshot !== snapshot) update({ snapshot }); },
           });
         } catch (e) {
           if (valid() && !controller.signal.aborted) say(e instanceof Error ? e.message : 'Refresh failed.');
         }
         if (!valid()) { manual = true; continue; }
         const used = await store.alphaUsage();
-        if (valid()) update({ used });
+        if (valid() && state.current.used !== used) update({ used });
         manual = true;
       } while (pending.current && mounted.current);
     } catch (e) {
@@ -68,20 +92,11 @@ export function useSignal() {
     mounted.current = true;
     (async () => {
       try {
-        const config = store.loadSettings();
-        const [settings, items, snapshot, used, keys, portfolioPage] = await Promise.all([
-          config,
-          store.loadInstruments(),
-          config.then((s) => store.loadSnapshot(s.newsMode)),
-          store.alphaUsage(),
-          config.then(store.readKeys),
-          store.loadPortfolioPage(),
-        ]);
+        const saved = await store.loadStartupData();
         if (cancelled) return;
-        update({ settings, items, snapshot, used, keys, portfolioPage });
+        update({ ...saved, ready: true });
         loaded.current = true;
-        setReady(true);
-        void run(false);
+        void run(pending.current);
       } catch {
         if (!cancelled) say('Local storage could not be opened. Restart Signal to retry.');
       }
@@ -137,5 +152,5 @@ export function useSignal() {
   }, [model.snapshot.history, model.settings.newsMode, review, reviewTime]);
   const snapshot = useMemo(() => ({ ...model.snapshot, history }), [model.snapshot, history]);
   const refresh = useCallback(() => run(true), [run]);
-  return { model: { ...model, snapshot }, ready, phase, notice, refresh, saveItems, configure, choosePortfolioPage, restore };
+  return { model: { ...model, snapshot }, ready: model.ready, phase, notice, refresh, saveItems, configure, choosePortfolioPage, restore };
 }

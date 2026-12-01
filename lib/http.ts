@@ -16,6 +16,33 @@ export function checkActive(signal?: AbortSignal) {
   if (signal?.aborted) throw Error('Refresh interrupted.');
 }
 
+// Yield one idle frame without delaying work that the user explicitly requests.
+export async function waitForIdle(signal?: AbortSignal, expedite?: AbortSignal) {
+  checkActive(signal);
+  if (expedite?.aborted) return;
+  await new Promise<void>(resolve => {
+    let idle: number | undefined;
+    const finish = () => {
+      clearTimeout(timer);
+      if (idle !== undefined && typeof cancelIdleCallback === 'function') cancelIdleCallback(idle);
+      signal?.removeEventListener('abort', finish);
+      expedite?.removeEventListener('abort', finish);
+      resolve();
+    };
+    // RN 0.81's native idle scheduler uses its timeout to set didTimeout, but
+    // can still queue the task at idle priority indefinitely. Race a real timer.
+    const supported = typeof requestIdleCallback === 'function';
+    const timer = setTimeout(finish, supported ? 120 : 0);
+    signal?.addEventListener('abort', finish);
+    expedite?.addEventListener('abort', finish);
+    if (supported) {
+      try { idle = requestIdleCallback(() => { idle = undefined; finish(); }, { timeout: 120 }); }
+      catch { /* Older Android schedulers can expose the API but throw on use. */ }
+    }
+  });
+  checkActive(signal);
+}
+
 // Give touches and animations first use of the JS thread. A timeout also lets a
 // refresh progress when there is no idle frame (including a headless Android run).
 let parsing = Promise.resolve();
@@ -23,12 +50,7 @@ export function parseResponse<T>(body: string, parse: (text: string) => T, signa
   checkActive(signal);
   if (body.length < 64000) return Promise.resolve(parse(body));
   const result = parsing.then(async () => {
-    checkActive(signal);
-    await new Promise<void>((resume) => {
-      if (typeof requestIdleCallback === 'function') requestIdleCallback(() => resume(), { timeout: 120 });
-      else setTimeout(resume, 0);
-    });
-    checkActive(signal);
+    await waitForIdle(signal);
     return parse(body);
   });
   parsing = result.then(() => {}, () => {});

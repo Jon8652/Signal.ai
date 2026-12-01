@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { defaultSettings, examples, localDay, visibleBriefHistory } from '../lib/domain.ts';
-import { request } from '../lib/http.ts';
+import { request, waitForIdle } from '../lib/http.ts';
 
 // Exercise the headless entry and the foreground pipeline in the same JS runtime,
 // as the Android worker does. Storage and network providers are deterministic.
@@ -20,8 +20,8 @@ const hooks = registerHooks({ resolve(name, context, next) {
   if (context.parentURL?.includes('/lib/') && name.startsWith('.') && !name.endsWith('.ts')) return next(name + '.ts', context);
   return next(name, context);
 } });
-const { runBackgroundRefresh, refreshForeground } = await import('../lib/signalRefresh.ts');
-hooks.deregister();
+const { runBackgroundRefresh, refreshForeground, expediteForegroundRefresh } = await import('../lib/signalRefresh.ts');
+test.after(() => hooks.deregister());
 const pause = () => {
   let resolve;
   return { promise: new Promise((r) => { resolve = r; }), resolve };
@@ -50,6 +50,119 @@ function fixture() {
 }
 const foreground = (input, manual = false, observer = {}) =>
   refreshForeground(input, manual, new AbortController().signal, observer);
+
+// Android supplies idle callbacks. Hold individual frames until the simulated
+// first paint or tab transition completes.
+function idleFrames(t) {
+  const frames = new Map();
+  let id = 0;
+  const request = globalThis.requestIdleCallback, cancel = globalThis.cancelIdleCallback;
+  globalThis.requestIdleCallback = cb => { frames.set(++id, cb); return id; };
+  globalThis.cancelIdleCallback = id => frames.delete(id);
+  t.after(() => {
+    if (request) globalThis.requestIdleCallback = request; else delete globalThis.requestIdleCallback;
+    if (cancel) globalThis.cancelIdleCallback = cancel; else delete globalThis.cancelIdleCallback;
+  });
+  return { pending: () => frames.size, run() {
+    const [id, cb] = frames.entries().next().value;
+    frames.delete(id);
+    cb();
+  } };
+}
+async function until(check) {
+  const end = Date.now() + 2000;
+  while (!check()) {
+    assert.ok(Date.now() < end, 'scheduled work should make progress');
+    await new Promise(resolve => setTimeout(resolve, 1));
+  }
+}
+
+test('an automatic open paints the snapshot and gives quotes, then news, then issuer discovery separate idle turns', async (t) => {
+  const { input, api } = fixture();
+  const frames = idleFrames(t), calls = [];
+  for (const key of ['getQuotes', 'getBrief', 'refreshIssuerEvents']) {
+    const original = api[key];
+    api[key] = (...args) => { calls.push(key); return original(...args); };
+  }
+  const snapshots = [];
+  const job = foreground(input, false, { onSnapshot: s => snapshots.push(s) });
+  await until(frames.pending);
+  assert.equal(snapshots.length, 1);
+  assert.deepEqual(calls, []);
+  frames.run();
+  await until(frames.pending);
+  assert.deepEqual(calls, ['getQuotes']);
+  frames.run();
+  await job;
+  assert.deepEqual(calls, ['getQuotes', 'getBrief']);
+  frames.run();
+  await until(() => calls.length === 3);
+  assert.deepEqual(calls, ['getQuotes', 'getBrief', 'refreshIssuerEvents']);
+});
+
+test('a pull while an open waits for idle immediately refreshes quotes and even a fresh brief in the same run', async (t) => {
+  const { input, data } = fixture();
+  await foreground(input, true);
+  const frames = idleFrames(t);
+  const controller = new AbortController();
+  const job = refreshForeground(input, false, controller.signal, {});
+  await until(frames.pending);
+  assert.equal(expediteForegroundRefresh(controller.signal), true);
+  await job;
+  assert.equal(data.reads.length, 2);
+  assert.equal(data.news.length, 2);
+  assert.equal(expediteForegroundRefresh(controller.signal), false);
+  controller.abort();
+  assert.equal(frames.pending(), 0);
+});
+
+test('cancelling an automatic open while the UI is busy prevents all provider work', async (t) => {
+  const { api, input, data } = fixture();
+  const frames = idleFrames(t), controller = new AbortController();
+  let issuers = 0;
+  api.refreshIssuerEvents = () => { issuers++; };
+  const job = refreshForeground(input, false, controller.signal, {});
+  await until(frames.pending);
+  controller.abort();
+  await assert.rejects(job, /interrupted/);
+  assert.equal(frames.pending(), 0);
+  assert.deepEqual([data.reads.length, data.news.length, issuers], [0, 0, 0]);
+});
+
+test('a busy native scheduler that never delivers an idle frame cannot strand a refresh', { timeout: 2000 }, async (t) => {
+  const frames = idleFrames(t);
+  const ready = waitForIdle();
+  assert.equal(frames.pending(), 1);
+  await ready;
+  assert.equal(frames.pending(), 0);
+});
+
+test('issuer maintenance can proceed while a provider is slow', async (t) => {
+  const { api, input } = fixture();
+  const realTimer = globalThis.setTimeout;
+  let startIssuers;
+  t.mock.method(globalThis, 'setTimeout', (fn, delay, ...args) => {
+    if (delay === 12000) startIssuers = fn;
+    return realTimer(fn, delay, ...args);
+  });
+  const frames = idleFrames(t), quote = pause(), started = pause();
+  const original = api.getQuotes;
+  api.getQuotes = async (...args) => { started.resolve(); await quote.promise; return original(...args); };
+  let issuers = 0;
+  api.refreshIssuerEvents = () => { issuers++; };
+  const job = foreground(input);
+  await until(frames.pending);
+  frames.run();
+  await started.promise;
+  startIssuers();
+  frames.run();
+  await until(() => issuers === 1);
+  quote.resolve();
+  await until(frames.pending);
+  frames.run();
+  await job;
+  assert.equal(issuers, 1);
+});
 
 test('opening a cached brief reviews only visible history and keeps the full weekend review in the selected mode', () => {
   const brief = (day, newsMode) => ({ day, newsMode });
