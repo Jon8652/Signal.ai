@@ -37,6 +37,10 @@ export function briefListings(items: Instrument[], quotes: Record<string, Quote>
   ];
 }
 
+function changePercent(price: number, close: number) {
+  return new Decimal(price).minus(close).div(close).times(100).toNumber();
+}
+
 export function portfolioSummary(items: Instrument[], quotes: Record<string, Quote>, now = Date.now(), priceSession: 'current' | 'overnight' = 'current') {
   const holdings = rankedHoldings(items, quotes);
   const day = overnightDay(now);
@@ -94,7 +98,7 @@ export function portfolioSummary(items: Instrument[], quotes: Record<string, Quo
   const tiles = priced.map(({ item, quote, day, value }) => {
     const previous = quote.previous;
     const change = day && day === session && previous !== null && Number.isFinite(previous) && previous > 0
-      ? new Decimal(quote.price).minus(previous).div(previous).times(100).toNumber()
+      ? changePercent(quote.price, previous)
       : null;
     return { item, change, weight: value.div(total).toNumber() };
   });
@@ -102,6 +106,29 @@ export function portfolioSummary(items: Instrument[], quotes: Record<string, Quo
 }
 
 export type Portfolio = ReturnType<typeof portfolioSummary>;
+
+export function holdingsHeatmap({ holdings, tiles, session, overnight }: Portfolio) {
+  const openCount = overnight.rows.filter(row => row.open).length;
+  if (openCount === holdings.length) return { tiles, day: session, period: 'Day' as const };
+
+  const dailyChanges = new Map(tiles.map(tile => [tile.item.symbol, tile.change]));
+  // The breakdown has one row per ranked holding, in the same order.
+  const priced = holdings.flatMap(({ item, amounts }, i) => {
+    const row = overnight.rows[i];
+    const value = row.open ? amounts?.value : row.value;
+    if (!value) return [];
+    const change = row.open ? dailyChanges.get(item.symbol) ?? null :
+      row.price !== null && row.close !== null ? changePercent(row.price, row.close) : null;
+    return [{ item, value, change }];
+  });
+  const total = priced.reduce((sum, p) => sum.plus(p.value), new Decimal(0));
+  priced.sort((a, b) => b.value.cmp(a.value));
+  return {
+    day: overnight.day,
+    period: openCount ? 'Session' as const : 'Overnight' as const,
+    tiles: priced.map(({ item, change, value }) => ({ item, change, weight: value.div(total).toNumber() })),
+  };
+}
 
 export function heatColor(change: number | null) {
   if (change === null || !Number.isFinite(change)) return '#43524F';

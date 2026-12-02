@@ -4,24 +4,27 @@ import { priceText, type Instrument, type PortfolioPage } from '../lib/domain';
 import type { Portfolio } from '../lib/portfolio';
 import { HeatmapKey, HoldingsHeatmap, useHeatmapLayout } from './HoldingsHeatmap';
 import { themedStyles, useAppTheme } from './ui';
-import { overnightDateLabel } from '../lib/portfolio';
+import { holdingsHeatmap, overnightDateLabel } from '../lib/portfolio';
 
 const pages = ['Value', 'Heatmap'];
 const HeatmapContents = memo(function HeatmapContents({ portfolio, width, onOpen }: {
   portfolio: Portfolio; width: number; onOpen: (item: Instrument) => void;
 }) {
-  const { tiles, session } = portfolio;
+  const { tiles, day, period } = useMemo(() => holdingsHeatmap(portfolio), [portfolio]);
   const { mode } = useAppTheme();
   const styles = cardStyles[mode];
   const map = useHeatmapLayout(tiles, width);
-  const label = useMemo(() => session && overnightDateLabel(session), [session]);
+  const label = useMemo(() => day && overnightDateLabel(day), [day]);
+  const changeLabel = period === 'Overnight' ? 'Overnight change vs close' :
+    period === 'Session' ? 'Day & overnight change vs close' : 'Day change vs close';
   return <>
     <Text style={styles.heading}>Holdings heatmap</Text>
     {tiles.length ? <>
-      <Text style={styles.caption}>{label ? label + ' · ' : ''}Size by value · Color by day change</Text>
+      <Text style={styles.caption}>{label ? label + ' · ' : ''}{changeLabel} · Size by value</Text>
       <HoldingsHeatmap {...map} width={width} onOpen={onOpen} />
       <HeatmapKey cells={map.cells} onOpen={onOpen} />
-      {tiles.some(t => t.change === null) && <Text style={styles.caption}>—  Day change unavailable</Text>}
+      {tiles.some(t => t.change === null) && <Text style={styles.caption}>—  Change unavailable</Text>}
+      {tiles.length < portfolio.holdings.length && <Text style={styles.caption}>{tiles.length} of {portfolio.holdings.length} holdings priced</Text>}
     </> : <Text style={styles.caption}>
       {portfolio.holdings.length ? 'Waiting for the first verified price.' : 'Your priced holdings will appear here.'}
     </Text>}

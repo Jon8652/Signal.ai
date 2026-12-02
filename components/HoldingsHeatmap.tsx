@@ -20,7 +20,7 @@ export function useHeatmapLayout(tiles: Portfolio['tiles'], width: number) {
         item, frame, labelled, roomy, move, allocation,
         fill, ink: heatInk(fill),
         label: item.symbol + ', ' + allocation + ' portfolio weight, ' +
-          (change === null ? 'day change unavailable' : move + ' daily change'),
+          (change === null ? 'change unavailable' : move + ' vs last close'),
       };
     });
   }, [tiles, width, height, scale]);

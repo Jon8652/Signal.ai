@@ -15,7 +15,7 @@ import { samplePortfolio } from './portfolio.fixture.mjs';
 
 const { items, quotes } = samplePortfolio();
 const mode = new URLSearchParams(location.search).get('case');
-if (mode === 'overnight' || mode === 'missing-close') {
+if (mode === 'overnight' || mode === 'missing-close' || mode === 'overnight-heatmap') {
   const fixtureNow = Date.parse('2026-12-01T06:15:00Z');
   Date.now = () => fixtureNow;
   for (const quote of Object.values(quotes)) {
@@ -29,6 +29,12 @@ if (mode === 'overnight' || mode === 'missing-close') {
   quotes.BYDDY.at = Date.parse('2026-11-25T00:00:00Z');
   quotes.BYDDY.checked = Date.parse('2026-11-25T22:00:00Z');
   if (mode === 'missing-close') delete quotes.NIO;
+  if (mode === 'overnight-heatmap') {
+    quotes.META.extended = { session: 'After-hours', price: 98, at: Date.parse('2026-11-30T22:40:00Z'),
+      source: 'Robinhood', url: 'https://robinhood.com/us/en/stocks/META/' };
+  }
+} else if (!mode || ['dense', 'unpriced', 'concentrated'].includes(mode)) {
+  Date.now = () => Date.parse('2026-11-30T16:05:00Z');
 }
 if (mode === 'unpriced') delete quotes.META;
 if (mode === 'concentrated') items.find((item) => item.symbol === 'NVDA').position.shares = '4000';
