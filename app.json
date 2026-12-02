@@ -2,7 +2,7 @@
   "expo": {
     "name": "Signal.ai",
     "slug": "signal-ai",
-    "version": "1.0.21",
+    "version": "1.0.22",
     "orientation": "portrait",
     "icon": "./assets/images/signal-ai.png",
     "scheme": "signal",
@@ -13,7 +13,7 @@
     },
     "android": {
       "package": "app.signal.personal",
-      "versionCode": 22,
+      "versionCode": 23,
       "allowBackup": false,
       "adaptiveIcon": {
         "backgroundColor": "#ffffff",

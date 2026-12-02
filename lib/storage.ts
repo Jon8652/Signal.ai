@@ -62,12 +62,30 @@ const snapshots = createSnapshotStore(AsyncStorage, prefix, async (error) => {
 });
 export const loadSnapshot = snapshots.load;
 export const saveSnapshot = snapshots.save;
+function initializeWatchlist(): Promise<Instrument[]> {
+  return withHistoryLock(async () => {
+    // A concurrent startup, edit or backup restore may already have committed a list.
+    const keys = await AsyncStorage.getAllKeys();
+    if (keys.includes(prefix + 'instruments')) return loadInstruments();
+    if (keys.some(key => key.startsWith('@signal/'))) return [];
+    if (dailyRefreshModule && !await dailyRefreshModule.isFirstInstall()) return [];
+
+    const items = [
+      ['TSLA', 'Tesla'], ['AMZN', 'Amazon'], ['GOOGL', 'Alphabet Class A'],
+      ['MSFT', 'Microsoft'], ['NVDA', 'NVIDIA'], ['AAPL', 'Apple'], ['META', 'Meta Platforms'],
+    ].map(([symbol, name]) => ({ symbol, name, exchange: 'NASDAQ', currency: 'USD', watched: true }));
+    await AsyncStorage.setItem(prefix + 'instruments', JSON.stringify(items));
+    return items;
+  });
+}
 async function readStartupPreferences() {
   const rows = new Map(await AsyncStorage.multiGet(['settings', 'instruments', 'portfolioPage', 'alphaAttempts'].map(key => prefix + key)));
   const page: PortfolioPage = rows.get(prefix + 'portfolioPage') === 'heatmap' ? 'heatmap' : 'value';
+  const items: Instrument[] = [...rows.values()].every(value => value === null)
+    ? await initializeWatchlist() : JSON.parse(rows.get(prefix + 'instruments') ?? '[]');
   return {
     settings: restoreSettings(JSON.parse(rows.get(prefix + 'settings') || 'null')),
-    items: JSON.parse(rows.get(prefix + 'instruments') || '[]') as Instrument[],
+    items,
     portfolioPage: page,
     used: recentAttempts(JSON.parse(rows.get(prefix + 'alphaAttempts') || '[]')),
   };

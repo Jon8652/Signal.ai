@@ -28,6 +28,12 @@ class DailyRefreshModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("SignalDailyRefresh")
 
+    AsyncFunction("isFirstInstall") {
+      @Suppress("DEPRECATION")
+      val info = context.packageManager.getPackageInfo(context.packageName, 0)
+      info.firstInstallTime > 0 && info.firstInstallTime == info.lastUpdateTime
+    }
+
     OnNewIntent { intent ->
       intent.getStringExtra(CloseNotification.EXTRA)?.let { day ->
         pendingCloseDay = day

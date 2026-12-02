@@ -9,7 +9,7 @@ Open the download on your phone and tap **Install**. If Signal or Signal.ai is a
 ## First run
 
 1. Open **Settings**, enter your DashScope base URL, model ID and API key, then tap **Save settings**. The default URL is `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`. With `qwen4-max`, try **Test chat** for a basic reply and **Test web search** for a headline, publisher and publication date. [DashScope web search](https://www.alibabacloud.com/help/en/model-studio/web-search)
-2. Go to **Portfolio → Add holding**, select the listing and enter your share count and average purchase price. Use **Watchlist → Add stock** to follow a company. Check the exchange when choosing a listing, particularly for OTC names such as BYDDY. Holdings use USD. Watchlist quotes use the listing’s trading currency.
+2. Go to **Portfolio → Add holding**, select the listing and enter your share count and average purchase price. On a fresh install, **Watchlist** starts with Tesla, Amazon, Alphabet (GOOGL), Microsoft, NVIDIA, Apple and Meta. Use **Watchlist → Add stock** to follow another company, or remove any starter stock. Updates keep your saved list. Check the exchange when choosing a listing, particularly for OTC names such as BYDDY. Holdings use USD. Watchlist quotes use the listing’s trading currency.
 3. Optionally, add an **Alpha Vantage** key for US closing prices or a contact email under **SEC filings** for earnings lookups. The app stores API keys in Android SecureStore.
 
 ## 📊 Portfolio and daily brief

@@ -4,6 +4,7 @@ import { requireOptionalNativeModule } from 'expo-modules-core';
 export type DailyRefreshSchedule = 'scheduled' | 'off' | 'restricted' | 'unavailable';
 
 type DailyRefreshModule = {
+  isFirstInstall(): Promise<boolean>;
   setCloseEnabled(enabled: boolean): Promise<void>;
   canNotify(): boolean;
   takeCloseOpen(): string | null;
