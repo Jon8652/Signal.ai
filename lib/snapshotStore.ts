@@ -104,5 +104,20 @@ export function createSnapshotStore(storage: Storage, prefix: string, recover: (
       sweep = false;
     } catch { sweep = true; }
   }
-  return { load, save };
+  async function narrowerBriefs(mode: NewsMode, sinceDay: string): Promise<Brief[]> {
+    if (mode === 'strict') return [];
+    const active = await current();
+    const ids = (mode === 'flexible' ? ['normal', 'strict'] : ['strict']).flatMap(source => {
+      const id = active.briefs.find(id => id.startsWith(rowPrefix + source + '/'));
+      return id && id.slice(-10) >= sinceDay ? [id] : [];
+    });
+    const missing = ids.filter(id => !stored.has(id));
+    if (missing.length) {
+      const rows = await storage.multiGet(missing);
+      if (active !== index) return narrowerBriefs(mode, sinceDay);
+      for (const [id, value] of rows) if (value) stored.set(id, JSON.parse(value));
+    }
+    return ids.flatMap(id => stored.get(id) ?? []);
+  }
+  return { load, save, narrowerBriefs };
 }

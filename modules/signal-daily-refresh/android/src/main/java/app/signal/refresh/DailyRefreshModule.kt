@@ -2,31 +2,47 @@ package app.signal.refresh
 
 import android.app.ActivityManager
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteDoneException
 import android.os.Build
-import androidx.work.BackoffPolicy
-import androidx.work.Constraints
-import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.NetworkType
-import androidx.work.PeriodicWorkRequestBuilder
-import androidx.work.WorkManager
 import com.facebook.react.bridge.ReactContext
 import com.facebook.react.modules.blob.BlobModule
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class DailyRefreshModule : Module() {
+  private var networkListener: ConnectivityManager.NetworkCallback? = null
   private var pendingCloseDay: String? = null
   private val context: Context
     get() = requireNotNull(appContext.reactContext).applicationContext
 
   override fun definition() = ModuleDefinition {
     Name("SignalDailyRefresh")
+    Events("connectionRestored")
+    OnStartObserving("connectionRestored") {
+      val manager = context.getSystemService(ConnectivityManager::class.java)
+      val callback = object : ConnectivityManager.NetworkCallback() {
+        private var online = manager.getNetworkCapabilities(manager.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        override fun onLost(network: Network) { online = false }
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+          val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+          if (validated && !online) sendEvent("connectionRestored")
+          online = validated
+        }
+      }
+      networkListener = callback
+      manager.registerDefaultNetworkCallback(callback)
+    }
+    OnStopObserving("connectionRestored") {
+      networkListener?.let { context.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
+      networkListener = null
+    }
 
     AsyncFunction("isFirstInstall") {
       @Suppress("DEPRECATION")
@@ -62,31 +78,17 @@ class DailyRefreshModule : Module() {
 
     AsyncFunction("setEnabled") Coroutine { enabled: Boolean ->
       withContext(Dispatchers.IO) {
-        val work = WorkManager.getInstance(context)
-        val change = if (enabled) {
-          val request = PeriodicWorkRequestBuilder<DailyRefreshWorker>(24, TimeUnit.HOURS)
-            .setInitialDelay(nextMorningDelay(), TimeUnit.MILLISECONDS)
-            .setConstraints(Constraints.Builder()
-              .setRequiredNetworkType(NetworkType.CONNECTED)
-              .setRequiresBatteryNotLow(true)
-              .build())
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES)
-            .build()
-          work.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request)
-        } else {
-          work.cancelUniqueWork(WORK_NAME)
-        }
-        change.result.get()
+        MorningRefresh.enable(context, enabled)
         Unit
       }
     }
 
     AsyncFunction("getSchedule") Coroutine { ->
       withContext(Dispatchers.IO) {
-        val work = WorkManager.getInstance(context).getWorkInfosForUniqueWork(WORK_NAME).get()
+        val work = MorningRefresh.jobs(context)
         val activity = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         when {
-          work.none { !it.state.isFinished } -> "off"
+          work.isEmpty() -> "off"
           Build.VERSION.SDK_INT >= 28 && activity.isBackgroundRestricted -> "restricted"
           else -> "scheduled"
         }
@@ -94,6 +96,9 @@ class DailyRefreshModule : Module() {
     }
 
     Function("isRunActive") { token: String -> DailyRefreshWorker.isActiveRun(token) }
+    AsyncFunction("getMorningTiming") Coroutine { ->
+      withContext(Dispatchers.IO) { MorningRefresh.timing(context) }
+    }
     AsyncFunction("extractQuotePage") Coroutine { blobId: String, offset: Int, size: Int ->
       withContext(Dispatchers.Default) {
         // RN's fetch has already buffered this response in its native Blob store.
@@ -123,7 +128,4 @@ class DailyRefreshModule : Module() {
     }
   }
 
-  companion object {
-    private const val WORK_NAME = "signal.daily-refresh"
-  }
 }

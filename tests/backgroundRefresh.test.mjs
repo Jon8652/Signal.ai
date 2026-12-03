@@ -7,7 +7,7 @@ import { request, waitForIdle } from '../lib/http.ts';
 // Exercise the headless entry and the foreground pipeline in the same JS runtime,
 // as the Android worker does. Storage and network providers are deterministic.
 const exportsFor = {
-  './storage': ['loadSnapshot', 'saveSnapshot', 'savePerformanceQuotes', 'loadSettings', 'loadInstruments', 'readKeys', 'loadBackgroundStatus', 'saveBackgroundStatus'],
+  './storage': ['loadSnapshot', 'loadNarrowerBriefs', 'saveSnapshot', 'savePerformanceQuotes', 'loadSettings', 'loadInstruments', 'readKeys', 'loadBackgroundStatus', 'saveBackgroundStatus'],
   './marketData': ['getQuotes'],
   './eventService': ['refreshIssuerEvents'],
   './news': ['getBrief'],
@@ -34,6 +34,7 @@ function fixture() {
   const brief = () => ({ day: localDay(), newsMode: settings.newsMode, checked: Date.now(),
     coverage: { Market: 'No new verified headlines' }, stories: [], curated: false });
   globalThis.refreshFixture = {
+    loadNarrowerBriefs: async () => [],
     savePerformanceQuotes: async () => {},
     loadSnapshot: async () => structuredClone(data.snapshot),
     saveSnapshot: async (s) => { data.snapshot = structuredClone(s); },
@@ -138,7 +139,7 @@ test('a busy native scheduler that never delivers an idle frame cannot strand a 
 });
 
 test('issuer maintenance can proceed while a provider is slow', async (t) => {
-  const { api, input } = fixture();
+  const { api, input, data } = fixture();
   const realTimer = globalThis.setTimeout;
   let startIssuers;
   t.mock.method(globalThis, 'setTimeout', (fn, delay, ...args) => {
@@ -154,14 +155,16 @@ test('issuer maintenance can proceed while a provider is slow', async (t) => {
   await until(frames.pending);
   frames.run();
   await started.promise;
+  frames.run();
+  await until(() => data.snapshot.completedBrief);
   startIssuers();
   frames.run();
   await until(() => issuers === 1);
   quote.resolve();
-  await until(frames.pending);
-  frames.run();
   await job;
   assert.equal(issuers, 1);
+  assert.equal(data.snapshot.quotes.META.price, 100);
+  assert.ok(data.snapshot.completedBrief, 'late quote write retains the already published news');
 });
 
 test('opening a cached brief reviews only visible history and keeps the full weekend review in the selected mode', () => {
@@ -189,6 +192,15 @@ test('a background pass saves quotes and news, uses Qwen for news only and saves
   assert.equal(data.news.length, 1, 'an open inside the hour reuses the completed background brief');
   await foreground(input, true);
   assert.equal(data.news.length, 2, 'pull to refresh always runs the full news path');
+});
+
+test('the morning worker can save public news while the credential store is unavailable', async () => {
+  const { api, data, input } = fixture();
+  api.readKeys = async () => { throw Error('Keystore unavailable'); };
+  assert.equal(await runBackgroundRefresh(), 'updated');
+  assert.deepEqual(data.news, ['']);
+  await foreground(input);
+  assert.deepEqual(data.news, ['', 'ai']);
 });
 
 test('equivalent quote batches keep one UI update and a distinct final fallback is still delivered', async () => {
@@ -282,7 +294,7 @@ test('stopping a run during Qwen keeps the verified first pass and lets the next
   assert.equal(runBackgroundRefresh(), job);
   await ready.promise;
   parent.abort();
-  assert.equal(await job, 'updated', 'public results were saved');
+  assert.equal(await job, 'failed', 'public results are saved but the unfinished morning job can retry');
   assert.equal(data.status.outcome, 'partial');
   assert.equal(data.snapshot.history.length, 1);
   assert.equal(data.snapshot.completedBrief, undefined);
@@ -295,6 +307,13 @@ test('a foreground pass waits for a pending background storage write and exclude
   const { input, data, api } = fixture();
   const writing = pause(), finishWrite = pause(), quoteStarted = pause(), finishQuote = pause();
   const save = api.saveSnapshot, fetch = api.getQuotes;
+  const news = api.getBrief;
+  let backgroundNews = true;
+  api.getBrief = (...args) => {
+    if (!backgroundNews) return news(...args);
+    backgroundNews = false;
+    return new Promise((_, reject) => args[5].addEventListener('abort', () => reject(Error('stopped'))));
+  };
   let writes = 0;
   api.saveSnapshot = async (snapshot) => {
     if (++writes === 1) { writing.resolve(); await finishWrite.promise; }
@@ -311,7 +330,7 @@ test('a foreground pass waits for a pending background storage write and exclude
   assert.deepEqual(data.news, []);
   finishWrite.resolve();
   await quoteStarted.promise;
-  assert.equal(await bg, 'updated');
+  assert.equal(await bg, 'failed', 'interrupted news remains eligible for a constrained retry');
   assert.equal(data.status.outcome, 'partial');
   finishQuote.resolve();
   await fg;
@@ -328,4 +347,31 @@ test('an already cancelled parent request never calls a provider', async () => {
     await assert.rejects(() => request('https://example.com', { signal: controller.signal }), /interrupted/);
     assert.equal(sent, 0);
   } finally { globalThis.fetch = fetch; }
+});
+
+test('switching from Normal to an older Flexible cache shows rechecked morning coverage before providers finish', async () => {
+  const { input, api, data, brief } = fixture();
+  const now = Date.now(), old = { ...brief(), day: localDay(now - 2 * 86400000), checked: now - 2 * 86400000, newsMode: 'flexible' };
+  const story = { symbol: 'Market', publisher: 'BBC News', title: 'Markets rally on earnings', url: 'https://www.bbc.com/news/articles/markets',
+    published: now - 3600000, accessCheckedAt: now - 1800000 };
+  const normal = { ...brief(), checked: now - 1800000, stories: [story, { ...story, symbol: 'REMOVED' },
+    { ...story, url: story.url + 'old', published: now - 49 * 3600000 }] };
+  data.snapshot.history = [old];
+  input.settings.newsMode = 'flexible';
+  api.loadNarrowerBriefs = async () => [normal];
+  const gate = pause(), received = [];
+  api.getBrief = async (_items, config, _key, prior) => {
+    assert.equal(config.newsMode, 'flexible');
+    assert.deepEqual(prior.stories, [story]);
+    await gate.promise;
+    return { ...brief(), newsMode: 'flexible', stories: [story] };
+  };
+  const pending = foreground(input, true, { onSnapshot: s => received.push(s) });
+  await until(() => received.length);
+  assert.equal(received[0].history[0].savedPreview, true);
+  assert.equal(received[0].history[0].checked, normal.checked);
+  gate.resolve();
+  await pending;
+  assert.equal(data.snapshot.history[0].savedPreview, undefined);
+  assert.ok(data.snapshot.completedBrief.scope.includes('flexible'));
 });

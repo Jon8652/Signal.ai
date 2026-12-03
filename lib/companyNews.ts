@@ -1,4 +1,5 @@
 import type { Brief, Listing, NewsMode, Story } from './domain';
+import { uniqueHeadlines } from './evidence.ts';
 import { editorialTitle, publisherUrl, recentArticle, syndicatedCreditAllowed } from './openNews.ts';
 
 const finance = /\b(?:stock|shares?|shareholders?|earnings|revenue|dividends?|quarterly results|guidance|investors?|buyback|ceo|ipo|profit|acquisition)\b/i;
@@ -172,4 +173,19 @@ export function createBriefReviewer(listings: Listing[], mode: NewsMode) {
 
 export function reviewSavedBriefs(history: Brief[], listings: Listing[], mode: NewsMode = 'strict', now = Date.now()) {
   return createBriefReviewer(listings, mode)(history, now);
+}
+
+export function broaderNewsPreview(current: Brief | undefined, candidates: Brief[], listings: Listing[], mode: NewsMode, now = Date.now()) {
+  const allowed = mode === 'flexible' ? ['normal', 'strict'] : mode === 'normal' ? ['strict'] : [];
+  const sources = candidates.filter(b => allowed.includes(b.newsMode ?? 'strict') && b.checked > (current?.checked ?? 0) && b.checked <= now)
+    .sort((a, b) => b.checked - a.checked);
+  const tracked = new Set(['Market', ...listings.map(item => item.symbol)]);
+  const review = createBriefReviewer(listings, mode);
+  const accepted = sources.map(b => review([{ ...b, newsMode: mode }], now)[0])
+    .map(b => ({ ...b, stories: b.stories.filter(s => tracked.has(s.symbol)) })).filter(b => b.stories.length);
+  if (!accepted.length) return current;
+  const prior = current ? review([current], now)[0]?.stories ?? [] : [];
+  const stories = uniqueHeadlines([...accepted.flatMap(b => b.stories), ...prior].sort((a,b) => b.published - a.published), true);
+  return { day: accepted[0].day, checked: accepted[0].checked, newsMode: mode, stories, curated: false, savedPreview: true,
+    coverage: Object.fromEntries(stories.map(s => [s.symbol, 'Verified'])) } satisfies Brief;
 }

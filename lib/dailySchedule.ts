@@ -4,6 +4,8 @@ import { requireOptionalNativeModule } from 'expo-modules-core';
 export type DailyRefreshSchedule = 'scheduled' | 'off' | 'restricted' | 'unavailable';
 
 type DailyRefreshModule = {
+  addListener(event: 'connectionRestored', listener: () => void): { remove(): void };
+  getMorningTiming(): Promise<{ nextAt: number; lastStart: number; running: boolean }>;
   isFirstInstall(): Promise<boolean>;
   setCloseEnabled(enabled: boolean): Promise<void>;
   canNotify(): boolean;

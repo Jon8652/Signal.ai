@@ -1,6 +1,7 @@
 import { localDay, saveBriefInHistory, type Brief, type Instrument, type Keys, type Settings, type Snapshot } from './domain';
 import { checkActive, waitForIdle, withDeadline } from './http';
 import * as store from './storage';
+import { broaderNewsPreview } from './companyNews';
 
 type Input = { items: Instrument[]; settings: Settings; keys: Keys };
 type Observer = {
@@ -59,78 +60,87 @@ async function refreshMarketData(input: Input, kind: RefreshKind, signal: AbortS
   const { items, settings, keys } = input;
   const started = Date.now();
   let snapshot = await store.loadSnapshot(settings.newsMode);
+  const previous = snapshot.history.find(b => (b.newsMode ?? 'strict') === settings.newsMode);
+  const scope = newsScope(input);
+  const completed = snapshot.completedBrief;
+  const reuse = kind === 'open' && !previous?.savedPreview && completed?.scope === scope &&
+    previous?.checked === completed.checked && previous.day === localDay(started) &&
+    started >= completed.checked && started - completed.checked < 15 * 60000;
+  let seed = previous;
+  if (!reuse && settings.newsMode !== 'strict') {
+    const sinceDay = localDay(Math.max(started - 48 * 3600000, previous?.checked ?? 0));
+    const candidates = await store.loadNarrowerBriefs(settings.newsMode, sinceDay);
+    seed = broaderNewsPreview(previous, candidates, items, settings.newsMode, started);
+    if (seed && seed !== previous) snapshot = { ...snapshot, history: saveBriefInHistory(snapshot.history, seed) };
+  }
   checkActive(signal);
   observer.onSnapshot?.(snapshot);
   if (kind === 'open') await waitForIdle(signal, expedite);
   observer.onPhase?.('Refreshing quotes');
-  // The batch, fallback and final result can be different maps of exactly the same
-  // quote objects. Preserve the map already on screen until an observation changes.
-  function withQuotes(quotes: Snapshot['quotes']) {
+
+  // A quote result and a news checkpoint can arrive together. Each change is merged
+  // before queuing its immutable snapshot, so a slow write cannot roll back the other.
+  let writes = Promise.resolve();
+  function persist() {
+    const next = snapshot;
+    const result = writes.then(() => store.saveSnapshot(next, settings.newsMode));
+    writes = result.catch(() => {});
+    return result;
+  }
+  function setQuotes(quotes: Snapshot['quotes']) {
     const old = snapshot.quotes;
     const symbols = Object.keys(quotes);
-    return quotes === old || (symbols.length === Object.keys(old).length && symbols.every(symbol => quotes[symbol] === old[symbol]))
-      ? snapshot : { ...snapshot, quotes };
+    if (quotes === old || (symbols.length === Object.keys(old).length && symbols.every(s => quotes[s] === old[s]))) return;
+    snapshot = { ...snapshot, quotes };
+    observer.onSnapshot?.(snapshot);
   }
-  // Public structured trades and closing prices cover the unattended pass. Opening the
-  // app retains both the Alpha budget and the full quote-source lookup for missing trades.
-  const quoteKeys = kind === 'background' ? { alpha: '', qwen: '' } : keys;
-  const { getQuotes } = await import('./marketData');
-  checkActive(signal);
-  const quotes = await getQuotes(items, snapshot.quotes, quoteKeys, settings, (partial) => {
-    if (signal.aborted || !observer.onSnapshot) return;
-    const updated = withQuotes(partial);
-    if (updated !== snapshot) {
-      snapshot = updated;
-      observer.onSnapshot(updated);
-    }
-  }, signal);
-  checkActive(signal);
-  const quoteUpdated = items.some(({ symbol }) => {
-    const q = quotes[symbol];
-    return q && Math.max(q.checked, q.extended?.checked ?? 0, q.overnight?.checked ?? 0) >= started;
-  });
-  const beforeFinal = snapshot;
-  snapshot = withQuotes(quotes);
-  await store.saveSnapshot(snapshot, settings.newsMode);
-  await store.savePerformanceQuotes(quotes);
-  if (quoteUpdated) observer.onSaved?.('quotes');
-  checkActive(signal);
-  if (snapshot !== beforeFinal) observer.onSnapshot?.(snapshot);
-
-  const previous = snapshot.history.find((b) => (b.newsMode ?? 'strict') === settings.newsMode);
-  const scope = newsScope(input);
-  const completed = snapshot.completedBrief;
-  if (kind === 'open' && !expedite?.aborted && completed?.scope === scope && previous?.checked === completed.checked && previous.day === localDay(started)) {
-    const age = started - completed.checked;
-    const reuseFor = completed.origin === 'background' ? 3600000 : 15 * 60000;
-    if (age >= 0 && age < reuseFor) return;
-  }
-
-  if (kind === 'open') await waitForIdle(signal, expedite);
-  observer.onPhase?.('Checking news');
-  async function publish(brief: Brief, complete: boolean) {
+  async function refreshQuotes() {
+    const { getQuotes } = await import('./marketData');
     checkActive(signal);
-    // getBrief can return retained stories when all providers fail. Those remain
-    // available in the old snapshot without moving its timestamp forward.
-    if (kind === 'background' && !Object.values(brief.coverage).some((v) => v !== 'Lookup unavailable')) {
-      if (complete) throw Error('News sources are unavailable.');
-      return;
-    }
-    snapshot = { ...snapshot, history: saveBriefInHistory(snapshot.history, brief) };
-    if (complete && Object.values(brief.coverage).every((value) => value !== 'Lookup unavailable')) {
-      snapshot.completedBrief = { scope, checked: brief.checked, origin: kind === 'background' ? 'background' : 'foreground' };
-    } else {
-      delete snapshot.completedBrief;
-    }
-    await store.saveSnapshot(snapshot, settings.newsMode);
-    observer.onSaved?.(complete ? 'brief' : 'sources');
-    if (!signal.aborted) observer.onSnapshot?.(snapshot);
+    const quoteKeys = kind === 'background' ? { alpha: '', qwen: '' } : keys;
+    const quotes = await getQuotes(items, snapshot.quotes, quoteKeys, settings, partial => {
+      if (!signal.aborted && observer.onSnapshot) setQuotes(partial);
+    }, signal);
+    checkActive(signal);
+    setQuotes(quotes);
+    await persist();
+    if (items.some(({ symbol }) => {
+      const q = quotes[symbol];
+      return q && Math.max(q.checked, q.extended?.checked ?? 0, q.overnight?.checked ?? 0) >= started;
+    })) observer.onSaved?.('quotes');
+    await store.savePerformanceQuotes(quotes);
   }
-  const [{ getBrief }, { briefListings }] = await Promise.all([import('./news'), import('./portfolio')]);
-  checkActive(signal);
-  const brief = await getBrief(briefListings(items, quotes), settings, keys.qwen, previous,
-    (early) => publish(early, false), signal, kind === 'open' && !expedite?.aborted);
-  await publish(brief, true);
+  async function refreshNews() {
+    if (kind === 'open') await waitForIdle(signal, expedite);
+    if (reuse && !expedite?.aborted) return;
+    checkActive(signal);
+    observer.onPhase?.('Checking news');
+    async function publish(brief: Brief, complete: boolean) {
+      checkActive(signal);
+      const coverage = Object.values(brief.coverage);
+      if (!coverage.some(v => v !== 'Lookup unavailable')) {
+        if (complete) throw Error('News sources are unavailable. Showing the last saved brief.');
+        return;
+      }
+      snapshot = { ...snapshot, history: saveBriefInHistory(snapshot.history, brief) };
+      const finished = complete && coverage.every(value => value !== 'Lookup unavailable');
+      if (finished) {
+        snapshot.completedBrief = { scope, checked: brief.checked, origin: kind === 'background' ? 'background' : 'foreground' };
+      } else {
+        delete snapshot.completedBrief;
+      }
+      await persist();
+      observer.onSaved?.(finished ? 'brief' : 'sources');
+      if (!signal.aborted) observer.onSnapshot?.(snapshot);
+    }
+    const [{ getBrief }, { briefListings }] = await Promise.all([import('./news'), import('./portfolio')]);
+    checkActive(signal);
+    const brief = await getBrief(briefListings(items, snapshot.quotes), settings, keys.qwen, seed,
+      early => publish(early, false), signal, kind === 'open' && !expedite?.aborted);
+    await publish(brief, true);
+  }
+  const results = await Promise.allSettled([refreshQuotes(), refreshNews()]);
+  for (const result of results) if (result.status === 'rejected') throw result.reason;
 }
 
 // Headless JS and the activity share the Application's ReactHost. Wait for any
@@ -180,21 +190,25 @@ export function runBackgroundRefresh(parent?: AbortSignal): Promise<BackgroundRe
     const lastAttemptAt = Date.now();
     let saved = false;
     let refreshedQuotes = false;
+    let finishedNews = false;
     try {
-      const [keys, items] = await Promise.all([store.readKeys(settings), store.loadInstruments()]);
+      // Public feeds can still deliver the morning edition if Android cannot open
+      // the credential store. A later keyed pass has a different news scope.
+      const [keys, items] = await Promise.all([store.readKeys(settings).catch(() => ({ alpha: '', qwen: '' })), store.loadInstruments()]);
       checkActive(job.signal);
       await refreshData({ items, settings, keys }, 'background', job.signal, { onSaved: (part) => {
         saved = true;
         if (part === 'quotes') refreshedQuotes = true;
+        if (part === 'brief') finishedNews = true;
       } });
-      const complete = refreshedQuotes || !items.length;
+      const complete = finishedNews && (refreshedQuotes || !items.length);
       await store.saveBackgroundStatus(complete ? { lastAttemptAt, lastSuccessAt: Date.now(), outcome: 'updated' }
         : { ...previousStatus, lastAttemptAt, outcome: 'partial' });
-      return 'updated';
+      return finishedNews ? 'updated' : 'failed';
     } catch {
       if ((preempted || parent?.aborted) && !saved) return 'skipped';
       await store.saveBackgroundStatus({ ...previousStatus, lastAttemptAt, outcome: saved ? 'partial' : 'failed' });
-      return saved ? 'updated' : 'failed';
+      return finishedNews ? 'updated' : 'failed';
     }
   }
   const done = run().catch((): BackgroundResult => 'failed').finally(() => {

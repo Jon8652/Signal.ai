@@ -43,6 +43,8 @@ export type Story = {
   symbol: string;
 };
 export type Brief = {
+  savedPreview?: boolean;
+  partial?: boolean;
   newsMode?: NewsMode;
   day: string;
   checked: number;

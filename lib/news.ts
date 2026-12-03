@@ -77,13 +77,7 @@ export async function getBrief(
   const feedUrls = [...feedsForMode(mode), yahooHeadlines(listings)];
   // Keep all sources. On automatic opens, avoid fourteen RSS responses arriving
   // together while Android mounts the first tabs and the JS thread parses XML.
-  const feeds = await mapLimit(feedUrls, automaticOpen ? 4 : feedUrls.length, async feed => {
-    checkActive(signal);
-    return readFeed(feed, mode, signal).catch(() => null);
-  });
-  const candidates = feeds.flatMap(feed => feed ?? []);
-  const publisherHints = new Map(candidates.filter((c) => c.publisherFeed).map((candidate) => [candidate.url, candidate]));
-  const feedAvailable = feeds.some(feed => feed !== null);
+  const publisherHints = new Map<string, NewsHint>();
   const pages = new Map<string, Promise<Story | null>>();
   const saved = previous && reviewSavedBriefs([previous], listings, mode)[0];
   const checked = Date.now();
@@ -127,6 +121,34 @@ export async function getBrief(
   }
   const broad = mode !== 'strict';
   const prepare = createNewsTextCache();
+  let lastCheckpoint = -Infinity;
+  async function checkpoint() {
+    if (!onSourcesReady || !stories.length || Date.now() - lastCheckpoint < 4000) return;
+    checkActive(signal);
+    lastCheckpoint = Date.now();
+    await onSourcesReady(snapshot(undefined, true));
+  }
+  // Verify one timely market headline as soon as a publisher responds. The same
+  // page promise is reused during the full sweep. Other feeds keep their slots.
+  let firstArticle: Promise<void> | undefined;
+  const feeds = await mapLimit(feedUrls, automaticOpen ? 4 : feedUrls.length, async feed => {
+    checkActive(signal);
+    const entries = await readFeed(feed, mode, signal).catch(() => null);
+    for (const entry of entries ?? []) if (entry.publisherFeed) publisherHints.set(entry.url, entry);
+    if (onSourcesReady && !firstArticle && entries) {
+      const hint = entries.filter(e => e.publisherFeed && priority(e.title) > 0).sort((a,b) => b.published - a.published)[0];
+      if (hint) firstArticle = open(hint.url).then(async story => {
+        const verified = forSection(story, undefined, market);
+        if (!verified) return;
+        stories.push(verified);
+        coverage[market] = 'Verified';
+        await checkpoint();
+      }).catch(() => {});
+    }
+    return entries;
+  });
+  const candidates = feeds.flatMap(feed => feed ?? []);
+  const feedAvailable = feeds.some(feed => feed !== null);
   await mapLimit(groups, 4, async (item) => {
     checkActive(signal);
     const id = item?.symbol || market;
@@ -180,25 +202,30 @@ export async function getBrief(
         const story = forSection(row, company, id);
         if (story) { stories.push(story); count++; }
       }
+      if (count) {
+        coverage[id] = 'Verified';
+        await checkpoint();
+      }
     }
     coverage[id] = count ? 'Verified' : available ? 'No new verified headlines' : 'Lookup unavailable';
   });
-  function snapshot(ranking?: unknown): Brief {
+  await firstArticle;
+  function snapshot(ranking?: unknown, partial = false): Brief {
     const checked = Date.now();
     const eligible = stories.filter((s) => recentArticle(s.published, checked, mode));
     const updated = { ...coverage };
     for (const story of saved?.stories || []) {
-      if (updated[story.symbol] && (broad || updated[story.symbol] === 'Lookup unavailable') &&
-          !pages.has(story.url) && recentArticle(story.published, checked, mode)) eligible.push(story);
+      if ((partial || (updated[story.symbol] && (broad || updated[story.symbol] === 'Lookup unavailable') && !pages.has(story.url))) &&
+          recentArticle(story.published, checked, mode)) eligible.push(story);
     }
     const unique = uniqueHeadlines(eligible.sort((a, b) => b.published - a.published), broad);
     for (const s of unique) if (updated[s.symbol] === 'No new verified headlines') updated[s.symbol] = 'Verified';
     const { ordered, insights, curated } = selectEvidence(unique, ranking, mode);
-    return { day: localDay(), checked, newsMode: mode, stories: ordered, coverage: updated, curated, insights };
+    return { day: localDay(checked), checked, newsMode: mode, stories: ordered, coverage: updated, curated, insights, ...(partial ? { partial: true } : {}) };
   }
   checkActive(signal);
   if ((broad || signal) && key && settings.model && onSourcesReady) {
-    const early = snapshot();
+    const early = snapshot(undefined, true);
     if (early.stories.length) await onSourcesReady(early);
   }
   let ranking: unknown;

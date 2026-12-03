@@ -22,6 +22,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 class DailyRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
   override suspend fun doWork(): Result {
     val day = inputData.getString("day")
+    val morning = inputData.getString("morningDay")
+    if (morning != null) {
+      when (withContext(Dispatchers.IO) { MorningRefresh.begin(applicationContext, morning) }) {
+        MorningStart.SKIP -> return Result.success()
+        MorningStart.RETRY -> return Result.retry()
+        MorningStart.RUN -> Unit
+      }
+    }
     if (day != null) {
       // Each session schedules its successor independently of this session's data or JS runtime.
       withContext(Dispatchers.IO) { CloseNotification.schedule(applicationContext, day) }
@@ -61,8 +69,11 @@ class DailyRefreshWorker(context: Context, params: WorkerParameters) : Coroutine
         }
       }
     }
-    // A transient outage can get one battery/network-constrained retry. Periodic work
-    // resumes its daily cadence after a completed iteration, including a failed retry.
+    if (morning != null) {
+      if (!succeeded) return Result.retry()
+      withContext(Dispatchers.IO) { MorningRefresh.complete(applicationContext, morning) }
+      return Result.success()
+    }
     return if (succeeded || runAttemptCount >= (if (day == null) 1 else 3)) Result.success() else Result.retry()
   }
 

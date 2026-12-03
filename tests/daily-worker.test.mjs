@@ -37,7 +37,7 @@ test('the headless entry reports refresh outcomes and honors Android cancellatio
     await close({ token: 'after-hours', day: '2026-11-27' });
     assert.deepEqual(results.pop(), ['after-hours', true]);
     const run = handlers.get('signal.daily-refresh');
-    for (const [outcome, expected] of [['updated', true], ['skipped', true], ['failed', false]]) {
+    for (const [outcome, expected] of [['updated', true], ['skipped', false], ['failed', false]]) {
       refresh = async () => outcome;
       await run({ token: 'current' });
       assert.deepEqual(results.pop(), ['current', expected]);
@@ -62,7 +62,7 @@ test('the headless entry reports refresh outcomes and honors Android cancellatio
     assert.equal(listeners.size, 1);
     for (const callback of listeners) callback('running');
     await pending;
-    assert.deepEqual(results.pop(), ['running', true]);
+    assert.deepEqual(results.pop(), ['running', false]);
     assert.equal(listeners.size, 0);
   } finally {
     delete globalThis.signalWorkerTest;

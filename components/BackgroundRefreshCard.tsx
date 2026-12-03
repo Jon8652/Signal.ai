@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Alert, AppState, Linking, Pressable, Switch, Text, View } from 'react-native';
 import { labelTime, type BackgroundRefreshStatus } from '../lib/domain';
-import type { DailyRefreshSchedule } from '../lib/dailySchedule';
+import { dailyRefreshModule, type DailyRefreshSchedule } from '../lib/dailySchedule';
 import { loadBackgroundStatus, subscribeBackgroundStatus } from '../lib/storage';
 import { Card, useAppTheme } from './ui';
 
@@ -14,18 +14,20 @@ export function BackgroundRefreshCard({ enabled, saved, schedule, onChange }: {
   const { s, color } = useAppTheme();
   const [history, setHistory] = useState<BackgroundRefreshStatus | null>();
   const [showHelp, setShowHelp] = useState(false);
+  const [timing, setTiming] = useState<Awaited<ReturnType<NonNullable<typeof dailyRefreshModule>['getMorningTiming']>>>();
   useEffect(() => {
     let revision = 0;
     const read = async () => {
       const reading = ++revision;
-      const next = await loadBackgroundStatus().catch(() => null);
-      if (reading === revision) setHistory(next);
+      const [next, work] = await Promise.all([loadBackgroundStatus().catch(() => null), dailyRefreshModule?.getMorningTiming().catch(() => undefined)]);
+      if (reading === revision) { setHistory(next); setTiming(work); }
     };
     const unsubscribe = subscribeBackgroundStatus(read);
     const subscription = AppState.addEventListener('change', (state) => { if (state === 'active') void read(); });
     void read();
-    return () => { revision++; unsubscribe(); subscription.remove(); };
-  }, []);
+    const timer = saved ? setInterval(() => { if (AppState.currentState === 'active') void read(); }, 60000) : undefined;
+    return () => { revision++; clearInterval(timer); unsubscribe(); subscription.remove(); };
+  }, [saved, schedule]);
 
   function scheduleMessage() {
     if (enabled !== saved) return 'Save settings to turn daily refresh ' + (enabled ? 'on.' : 'off.');
@@ -34,7 +36,8 @@ export function BackgroundRefreshCard({ enabled, saved, schedule, onChange }: {
     if (schedule === null) return 'Checking the background schedule…';
     if (schedule === 'unavailable') return 'Background scheduling is unavailable.';
     if (schedule === 'off') return 'Daily refresh hasn’t been scheduled.';
-    if (history && !history.lastAttemptAt && !history.lastSuccessAt) return 'Waiting for the first background refresh.';
+    if (timing?.running) return 'Background refresh in progress.';
+    if (history && !history.lastAttemptAt && !history.lastSuccessAt && !timing?.lastStart) return 'Android has not started the first background refresh yet.';
     return '';
   }
   const message = scheduleMessage();
@@ -45,8 +48,10 @@ export function BackgroundRefreshCard({ enabled, saved, schedule, onChange }: {
       <Switch accessibilityLabel="Daily background refresh" value={enabled} onValueChange={onChange}
         trackColor={{ true: color.green }} />
     </View>
-    <Text style={s.small}>Update quotes and your brief around 5:00 am, local time. Battery Saver, an idle phone or a lost connection can delay the refresh.</Text>
+    <Text style={s.small}>Daily target · 4:00 am local time. A missed run stays queued for Wi-Fi or mobile data. Android can delay it while the battery is low or the phone is idle.</Text>
     {!!message && <Text accessibilityLiveRegion="polite" style={s.text}>{message}</Text>}
+    {saved && !!timing?.nextAt && <Text style={s.small}>Next eligible run · {labelTime(timing.nextAt)}</Text>}
+    {!!timing?.lastStart && <Text style={s.small}>Last Android attempt · {labelTime(timing.lastStart)}</Text>}
     {!!history?.lastSuccessAt && <Text style={s.small}>Last successful background refresh · {labelTime(history.lastSuccessAt)}</Text>}
     {!!history?.lastAttemptAt && (history.outcome === 'partial' || history.outcome === 'failed') && <Text style={s.small}>
       {history.outcome === 'partial' ? 'Partial refresh' : 'Refresh failed'} · {labelTime(history.lastAttemptAt)}

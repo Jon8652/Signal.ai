@@ -18,7 +18,7 @@ if (Platform.OS === 'android') {
           succeeded = await notifyUsClose(day, token, controller.signal);
         } else if (!close) {
           const { runBackgroundRefresh } = await import('./signalRefresh');
-          succeeded = controller.signal.aborted || (await runBackgroundRefresh(controller.signal)) !== 'failed';
+          succeeded = !controller.signal.aborted && (await runBackgroundRefresh(controller.signal)) === 'updated';
         }
       }
     } catch {

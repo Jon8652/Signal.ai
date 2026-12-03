@@ -12,14 +12,15 @@ class DailyWorkTimeTest {
     set(2026, month - 1, day, hour, 0)
   }
 
-  @Test fun firstRunUsesNextLocalFive() {
-    assertEquals(TimeUnit.HOURS.toMillis(2), nextMorningDelay(london(12, 1, 3)))
-    assertEquals(0L, nextMorningDelay(london(12, 1, 5)))
-    assertEquals(TimeUnit.HOURS.toMillis(15), nextMorningDelay(london(12, 1, 14)))
+  @Test fun missedMorningIsDueNowAndCompletedMorningAdvancesToTomorrow() {
+    assertEquals(MorningRun("2026-12-03", TimeUnit.HOURS.toMillis(1)), morningRun(london(12, 3, 3)))
+    assertEquals(MorningRun("2026-12-03", 0), morningRun(london(12, 3, 4)))
+    assertEquals(MorningRun("2026-12-03", 0), morningRun(london(12, 3, 11), "2026-12-02"))
+    assertEquals(MorningRun("2026-12-04", TimeUnit.HOURS.toMillis(17)), morningRun(london(12, 3, 11), "2026-12-03"))
   }
 
   @Test fun firstRunAccountsForLocalClockChanges() {
-    assertEquals(TimeUnit.HOURS.toMillis(8), nextMorningDelay(london(3, 28, 20)))
-    assertEquals(TimeUnit.HOURS.toMillis(10), nextMorningDelay(london(10, 24, 20)))
+    assertEquals(TimeUnit.HOURS.toMillis(7), morningRun(london(3, 28, 20), "2026-03-28").delay)
+    assertEquals(TimeUnit.HOURS.toMillis(9), morningRun(london(10, 24, 20), "2026-10-24").delay)
   }
 }

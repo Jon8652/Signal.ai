@@ -1,8 +1,9 @@
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import { defaultSettings, visibleBriefHistory, type Instrument, type Keys, type PortfolioPage, type Settings, type Snapshot } from '../lib/domain';
+import { defaultSettings, localDay, visibleBriefHistory, type Instrument, type Keys, type PortfolioPage, type Settings, type Snapshot } from '../lib/domain';
+import { dailyRefreshModule } from '../lib/dailySchedule';
 import { expediteForegroundRefresh, refreshForeground } from '../lib/signalRefresh';
-import { createBriefReviewer } from '../lib/companyNews';
+import { broaderNewsPreview, createBriefReviewer } from '../lib/companyNews';
 import * as store from '../lib/storage';
 
 type Model = { ready: boolean; keysStatus: 'loading' | 'ready' | 'error'; settings: Settings; keys: Keys; items: Instrument[]; snapshot: Snapshot; used: number; portfolioPage: PortfolioPage };
@@ -24,6 +25,7 @@ export function useSignal(showNews: boolean) {
   const state = useRef(initial),
     active = useRef<AbortController | null>(null),
     pending = useRef(false),
+    reconnected = useRef(false),
     revision = useRef(0),
     mounted = useRef(false),
     loaded = useRef(false);
@@ -80,6 +82,10 @@ export function useSignal(showNews: boolean) {
         if (!valid()) { manual = true; continue; }
         const used = await store.alphaUsage();
         if (valid() && state.current.used !== used) update({ used });
+        if (reconnected.current) {
+          reconnected.current = false;
+          if (!recentBrief(state.current)) pending.current = true;
+        }
         manual = true;
       } while (pending.current && mounted.current);
     } catch (e) {
@@ -108,12 +114,26 @@ export function useSignal(showNews: boolean) {
         void run(false);
       }
     });
+    const network = dailyRefreshModule?.addListener('connectionRestored', () => {
+      if (!loaded.current || AppState.currentState !== 'active' || recentBrief(state.current)) return;
+      if (active.current) reconnected.current = true;
+      else void run(false);
+    });
+    const unsubscribe = store.subscribeBackgroundStatus(() => {
+      if (!loaded.current || active.current) return;
+      const version = revision.current;
+      void store.loadSnapshot(state.current.settings.newsMode).then(snapshot => {
+        if (!cancelled && !active.current && version === revision.current) update({ snapshot });
+      }).catch(() => {});
+    });
     return () => {
       cancelled = true;
       mounted.current = false;
       loaded.current = false;
       active.current?.abort();
       sub.remove();
+      network?.remove();
+      unsubscribe();
     };
   }, [run, update]);
   const changed = () => {
@@ -130,7 +150,9 @@ export function useSignal(showNews: boolean) {
     const previous = state.current;
     const credentialsChanged = settings.base !== previous.settings.base || keys.qwen !== previous.keys.qwen || keys.alpha !== previous.keys.alpha;
     await store.saveSettings(settings, credentialsChanged ? keys : undefined);
-    update({ settings, keys });
+    const preview = settings.newsMode !== previous.settings.newsMode
+      ? broaderNewsPreview(undefined, previous.snapshot.history, previous.items, settings.newsMode) : undefined;
+    update({ settings, keys, ...(preview ? { snapshot: { ...previous.snapshot, history: [preview] } } : {}) });
     if (credentialsChanged || settings.model !== previous.settings.model ||
         settings.newsMode !== previous.settings.newsMode || settings.topics !== previous.settings.topics ||
         settings.secContact !== previous.settings.secContact) changed();
@@ -159,4 +181,11 @@ export function useSignal(showNews: boolean) {
   const snapshot = useMemo(() => ({ ...model.snapshot, history }), [model.snapshot, history]);
   const refresh = useCallback(() => run(true), [run]);
   return { model: { ...model, snapshot }, ready: model.ready, phase, notice, refresh, saveItems, configure, choosePortfolioPage, restore };
+}
+
+function recentBrief(model: Model) {
+  const brief = model.snapshot.history[0];
+  const age = Date.now() - (brief?.checked ?? 0);
+  return brief && brief.day === localDay() && brief.newsMode === model.settings.newsMode &&
+    model.snapshot.completedBrief?.checked === brief.checked && age >= 0 && age < 15 * 60000;
 }

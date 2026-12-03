@@ -324,7 +324,7 @@ export const BriefView = memo(function BriefView({
       {b && (
         <>
           <Text style={s.small}>
-            {b.day} · Updated {labelTime(b.checked)} · {b.curated ? 'Selected by Qwen' : 'Publisher feed'}
+            {b.savedPreview ? 'Saved coverage' : b.partial ? 'Partial update' : 'Updated'} {labelTime(b.checked)} · {b.curated ? 'Selected by Qwen' : 'Publisher feed'}
           </Text>
           {!!insights?.length && (
             <Card>

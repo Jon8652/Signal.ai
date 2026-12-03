@@ -62,6 +62,7 @@ const snapshots = createSnapshotStore(AsyncStorage, prefix, async (error) => {
 });
 export const loadSnapshot = snapshots.load;
 export const saveSnapshot = snapshots.save;
+export const loadNarrowerBriefs = snapshots.narrowerBriefs;
 function initializeWatchlist(): Promise<Instrument[]> {
   return withHistoryLock(async () => {
     // A concurrent startup, edit or backup restore may already have committed a list.

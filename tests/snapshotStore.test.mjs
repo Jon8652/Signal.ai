@@ -27,6 +27,17 @@ function device() {
 }
 const archived = (day, newsMode) => ({ day, newsMode, stories: [], checked: Date.now(), coverage: {}, curated: false });
 
+test('a broader view can reuse newer narrower coverage after restart without reading the full archive', async () => {
+  const { reopen } = device(), writer = reopen();
+  const normal = archived('2026-12-03', 'normal'), flexible = archived('2026-12-01', 'flexible');
+  await writer.save({ quotes: {}, history: [normal, archived('2026-12-02', 'normal'), flexible, archived('2026-11-30', 'strict')] });
+  const reader = reopen();
+  assert.deepEqual(await reader.narrowerBriefs('flexible', '2026-12-01'), [normal]);
+  assert.deepEqual(await reader.narrowerBriefs('normal', '2026-12-01'), []);
+  assert.deepEqual(await reader.narrowerBriefs('strict', '2026-12-01'), []);
+  assert.deepEqual((await reader.load('flexible')).history, [flexible]);
+});
+
 test('reloading an unchanged view preserves history, while the weekend and same-day edits are visible', async () => {
   const { reopen, writes } = device(), store = reopen();
   const friday = archived('2026-12-04', 'normal'), monday = archived('2026-11-30', 'normal');

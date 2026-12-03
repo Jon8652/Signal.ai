@@ -16,6 +16,30 @@ const hooks = registerHooks({ resolve(spec, context, next) {
 test.after(() => hooks.deregister());
 const { getBrief } = await import('../lib/news.ts');
 
+test('a fast verified publisher is displayed before the slow feed finishes, without a Qwen key', { timeout: 3500 }, async t => {
+  const gate = Promise.withResolvers(), first = Promise.withResolvers();
+  const address = 'https://www.bbc.com/news/articles/marketmorning';
+  const title = 'Stock markets rise on strong earnings';
+  const stamp = new Date(Date.now() - 60000);
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url === address) return { ok: true, url, headers: new Headers({ 'content-type': 'text/html' }),
+      text: async () => '<meta property="og:title" content="' + title + '"><meta property="article:published_time" content="' +
+        stamp.toISOString() + '"><article><p>' + 'Markets gained after companies reported higher earnings. '.repeat(5) + '</p></article>' };
+    let items = '';
+    if (url === 'https://feeds.bbci.co.uk/news/business/rss.xml')
+      items = '<item><title>' + title + '</title><link>' + address + '</link><pubDate>' + stamp.toUTCString() + '</pubDate></item>';
+    else await gate.promise;
+    return { ok: true, text: async () => '<rss><channel>' + items + '</channel></rss>' };
+  });
+  const pending = getBrief([], defaultSettings, '', undefined, async b => first.resolve(b), new AbortController().signal, true);
+  try {
+    const b = await first.promise;
+    assert.equal(b.stories[0].url, address);
+    assert.equal(b.partial, true);
+  } finally { gate.resolve(); }
+  assert.equal((await pending).partial, undefined);
+});
+
 test('two typical-size RSS replies parse on separate idle turns and cancellation skips the waiting reply', async t => {
   const { parseFeed } = await import('../lib/newsDiscovery.ts');
   const originalIdle = globalThis.requestIdleCallback;
