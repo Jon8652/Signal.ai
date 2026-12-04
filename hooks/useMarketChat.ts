@@ -6,12 +6,18 @@ import { markPageRead } from '../lib/personalBrief';
 import { fetchListings, getQuotes } from '../lib/marketData';
 import { findAlternativeCoverage, getBrief, readNewsArticle } from '../lib/news';
 import { getStockPerformance } from '../lib/stockPerformance';
-import { loadPortfolioIndustries } from '../lib/storage';
+import { chatLibrary, loadPortfolioIndustries, loadPositionActivity } from '../lib/storage';
+import type { SavedTurn } from '../lib/savedChats';
 import type { Instrument, Keys, Settings, Snapshot, Story } from '../lib/domain';
 import { dailyRefreshModule } from '../lib/dailySchedule';
 
 export function useMarketChat(items: Instrument[], snapshot: Snapshot, settings: Settings, keys: Keys, services?: ChatServices) {
-  const [turns, setTurns] = useState<(ChatTurn & { id: number })[]>([]);
+  const [turns, setTurns] = useState<SavedTurn[]>([]);
+  const [starred, setStarred] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const session = useRef<{ id?: string; mode?: Settings['newsMode'] }>({});
+  const libraryBusy = useRef(false);
   const [draft, setDraft] = useState('');
   const [article, attach] = useState<Story>();
   const [pending, setPending] = useState('');
@@ -35,8 +41,34 @@ export function useMarketChat(items: Instrument[], snapshot: Snapshot, settings:
   }, []);
   const clear = useCallback(() => {
     invalidate();
+    session.current = {}; libraryBusy.current = false;
+    setStarred(false); setSaving(false); setSaveError('');
     setTurns([]); setDraft(''); attach(undefined);
   }, [invalidate]);
+  async function changeStar(retry = false) {
+    if (active.current || libraryBusy.current || !turns.length) return;
+    const current = session.current;
+    libraryBusy.current = true; setSaving(true); setSaveError('');
+    try {
+      if (current.id && !retry) {
+        await chatLibrary.remove(current.id);
+        delete current.id;
+      } else {
+        const id = current.id ?? Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+        await chatLibrary.save(id, current.mode ?? settings.newsMode, turns);
+        current.id = id;
+      }
+      if (current === session.current) setStarred(!!current.id);
+    } catch { if (current === session.current) setSaveError('Could not update the saved chat.'); }
+    finally { if (current === session.current) { libraryBusy.current = false; setSaving(false); } }
+  }
+  function openSaved(saved: Awaited<ReturnType<typeof chatLibrary.open>>) {
+    clear();
+    session.current = { id: saved.entry.id, mode: saved.entry.mode };
+    setStarred(true);
+    for (const turn of saved.turns) generation.current = Math.max(generation.current, turn.id);
+    setTurns(saved.turns);
+  }
   useLayoutEffect(() => {
     if (previousMode.current !== settings.newsMode) {
       previousMode.current = settings.newsMode;
@@ -48,7 +80,7 @@ export function useMarketChat(items: Instrument[], snapshot: Snapshot, settings:
     controller.current?.abort();
   }, []);
   function discuss(story: Story) {
-    invalidate();
+    if (session.current.mode && session.current.mode !== settings.newsMode) clear(); else invalidate();
     attach(story); setDraft('Summarize this article and explain why it matters.');
   }
   function analyze(stock: Instrument) {
@@ -61,7 +93,10 @@ export function useMarketChat(items: Instrument[], snapshot: Snapshot, settings:
   }
   async function submit(preset?: ChatRequest) {
     const request = preset ?? { question: draft.trim(), article };
-    if (active.current || !request.question.trim()) return;
+    if (active.current || libraryBusy.current || !request.question.trim()) return;
+    const differentMode = session.current.mode && session.current.mode !== settings.newsMode;
+    const previous = differentMode ? [] : turns;
+    if (differentMode) clear();
     if (request.article) markPageRead(request.article);
     const ticket = ++generation.current;
     const abort = new AbortController();
@@ -76,7 +111,7 @@ export function useMarketChat(items: Instrument[], snapshot: Snapshot, settings:
         const { usCloseTurn } = await import('../lib/closeRecapService');
         turn = await usCloseTurn(request.question, request.closeDay, items, settings, snapshot, keys.qwen, abort.signal,
           (text) => { if (generation.current === ticket) setPartial(text); });
-      } else turn = await answerQuestion(request, turns, items, snapshot.history[0], services ?? {
+      } else turn = await answerQuestion(request, previous, items, snapshot.history[0], services ?? {
         newsMode: settings.newsMode,
         ask: (prompt) => complete(settings, keys.qwen, prompt),
         stream: (prompt, onDelta) => streamChat(settings, keys.qwen, prompt, onDelta, abort.signal),
@@ -84,6 +119,7 @@ export function useMarketChat(items: Instrument[], snapshot: Snapshot, settings:
         quotes: (selected) => lookupChatQuotes(selected, () => portfolio.current.quotes,
           () => getQuotes(selected, portfolio.current.quotes, keys, settings, () => {}, abort.signal), abort.signal),
         industries: (holdings) => loadPortfolioIndustries(holdings, abort.signal),
+        activity: loadPositionActivity,
         news: (listings) => getBrief(listings, settings, keys.qwen),
         article: (url) => readNewsArticle(url, settings, keys.qwen, true),
         alternatives: (story) => findAlternativeCoverage(story, settings, keys.qwen, snapshot.history[0]?.stories),
@@ -102,7 +138,13 @@ export function useMarketChat(items: Instrument[], snapshot: Snapshot, settings:
             if (story.symbol === request.stock.symbol && cited.has(pageKey(story.url))) markPageRead(story);
           }
         }
-        setTurns((old) => [...old, { ...turn, id: ticket }].slice(-24));
+        const next = [...previous, { ...turn, id: ticket }];
+        const current = session.current;
+        if (current.id) {
+          try { await chatLibrary.save(current.id, settings.newsMode, next); }
+          catch { if (session.current === current) setSaveError('The latest reply could not be saved.'); }
+        }
+        if (generation.current === ticket) setTurns(next);
       }
     } catch (e) {
       if (generation.current === ticket) {
@@ -116,5 +158,6 @@ export function useMarketChat(items: Instrument[], snapshot: Snapshot, settings:
     }
   }
   return { turns, draft, setDraft, article, attach, pending, pendingId: generation.current, partial, partialSources, phase, error, retry: () => failed && submit(failed),
-    submit, discuss, analyze, openClose, clear };
+    submit, discuss, analyze, openClose, clear, starred, saving, saveError, changeStar, openSaved,
+    archivedMode: session.current.mode !== settings.newsMode ? session.current.mode : undefined };
 }

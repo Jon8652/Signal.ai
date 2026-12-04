@@ -1,8 +1,9 @@
 import { investorUrl } from './issuerUrl.ts';
 import { newsModes, normalizeBase, positiveDecimal, type Instrument, type PortfolioPage, type Settings } from './domain.ts';
 import { historyLimit, type PortfolioHistory } from './portfolioHistory.ts';
+import type { PositionActivity, TradeInput } from './trades.ts';
 
-export type PersonalData = { items: Instrument[]; settings: Settings; portfolioPage: PortfolioPage; performance?: PortfolioHistory };
+export type PersonalData = { items: Instrument[]; settings: Settings; portfolioPage: PortfolioPage; performance?: PortfolioHistory; activity?: PositionActivity[] };
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Invalid backup data.');
   return value as Record<string, unknown>;
@@ -47,6 +48,33 @@ function readPerformance(value: unknown, items: Instrument[]): PortfolioHistory 
   });
   return { marks, points };
 }
+function readActivity(value: unknown): PositionActivity[] {
+  if (!Array.isArray(value)) throw Error('Invalid position history.');
+  const amount = (raw: unknown, zero = false) => {
+    const n = string(raw, 25);
+    if (!positiveDecimal(n, zero)) throw Error('Invalid amount in position history.');
+    return n;
+  };
+  function balance(raw: unknown) {
+    const row = record(raw);
+    return { shares: amount(row.shares), average: amount(row.average, true) };
+  }
+  return value.map(raw => {
+    const row = record(raw);
+    const { kind, at } = row;
+    if ((kind !== 'buy' && kind !== 'sell' && kind !== 'adjustment' && kind !== 'removed' && kind !== 'opening') ||
+        typeof at !== 'number' || !Number.isSafeInteger(at) || at <= 0 || !Number.isFinite(new Date(at).getTime())) throw Error('Invalid position history entry.');
+    const info: PositionActivity = { symbol: string(row.symbol, 60), name: string(row.name, 300), kind, at };
+    if (row.before) info.before = balance(row.before);
+    if (row.after) info.after = balance(row.after);
+    if (kind === 'buy' || kind === 'sell') {
+      const trade = record(row.trade);
+      if (trade.side !== kind) throw Error('Invalid trade direction.');
+      info.trade = { side: kind, shares: amount(trade.shares), price: amount(trade.price, true) } satisfies TradeInput;
+    }
+    return info;
+  });
+}
 export function parseBackup(text: string): PersonalData {
   if (text.length > 1000000) throw Error('Backup is too large.');
   const data = record(JSON.parse(text));
@@ -87,12 +115,13 @@ export function parseBackup(text: string): PersonalData {
   if (s.secContact) settings.secContact = string(s.secContact, 254);
   if (s.closeAlerts !== undefined && bool(s.closeAlerts)) settings.closeAlerts = true;
   return { items, settings, portfolioPage: data.portfolioPage,
+    ...(data.activity !== undefined && { activity: readActivity(data.activity) }),
     ...(data.performance !== undefined && { performance: readPerformance(data.performance, items) }) };
 }
 
 export function serializeBackup(data: PersonalData) {
   // Reconstruct from the versioned allowlist in both directions. Device secrets and caches never enter the file.
   const header = { format: 'signal-personal', version: 1 };
-  const clean = parseBackup(JSON.stringify({ ...header, items: data.items, settings: data.settings, portfolioPage: data.portfolioPage, performance: data.performance }));
+  const clean = parseBackup(JSON.stringify({ ...header, items: data.items, settings: data.settings, portfolioPage: data.portfolioPage, performance: data.performance, activity: data.activity }));
   return JSON.stringify({ ...header, ...clean });
 }

@@ -22,6 +22,18 @@ function setup(plan, response) {
   };
   return { items, trace, services };
 }
+test('recorded trades give the agent dated context and exact historical executions stay local for exited stocks', async () => {
+  const { items, services, trace } = setup({mode:'activity', symbols:['NIO']}, { paragraphs:[] });
+  services.activity = async () => [{ symbol:'NIO', kind:'sell', at:Date.now(), before:{shares:'1.728451',average:'6'},
+    trade:{side:'sell',shares:'1.728451',price:'12.938475'} }];
+  const history = await answerQuestion({question:'What did I sell NIO for?'}, [], [], undefined, services);
+  assert.match(history.facts[0].detail,/1.728451 shares at \$12.938475/);
+  assert.equal(history.sources.length, 0);
+  await answerQuestion({question:'Analyze my portfolio',mode:'portfolio'}, [], items, undefined, services);
+  const synthesis = trace.at(-1)[1];
+  assert.match(synthesis, /NIO · Sold/);
+  assert.doesNotMatch(synthesis, /1\.728451|12\.938475/);
+});
 test('portfolio synthesis fetches quotes first, cites calculated amounts locally, and keeps position inputs off the wire', async () => {
   const { items, services, trace } = setup(null, { paragraphs: [{ text: 'Your largest positions drive most of the exposure.', refs: [0, 1] }] });
   items[0].position = { shares: '1.23456789', average: '789.123456' };

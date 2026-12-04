@@ -8,8 +8,9 @@ import { visibleExtended } from './extendedQuotes.ts';
 import { sameQuoteVenue } from './quotes.ts';
 import { collectChatSources, type ChatSource, type SourceFact } from './chatSources.ts';
 import { industryProfileUrl, type Industries } from './industries.ts';
+import { activityDetail, activityLabels, activityDirection, type PositionActivity } from './trades.ts';
 
-type Mode = 'portfolio' | 'company' | 'quote' | 'market' | 'article' | 'learn';
+type Mode = 'portfolio' | 'activity' | 'company' | 'quote' | 'market' | 'article' | 'learn';
 export type ChatFact = { label: string; detail: string; url?: string; sourceOnly?: boolean };
 type Evidence = ChatFact & SourceFact & { context: string; report?: boolean; inputs?: SourceFact[] };
 type ChatQuote = Quote & { savedRegular?: boolean };
@@ -22,13 +23,14 @@ export type ChatServices = {
   discover: (symbols: string[]) => Promise<{ listing: Listing; quote: Quote }[]>;
   quotes: (items: Instrument[]) => Promise<Record<string, ChatQuote>>;
   industries?: (items: Instrument[]) => Promise<Industries>;
+  activity?: () => Promise<PositionActivity[]>;
   news: (items: Listing[]) => Promise<Brief>;
   article: (url: string) => Promise<ArticleDetail | null>;
   alternatives?: (story: Story) => Promise<ArticleDetail[]>;
   performance?: (item: Instrument) => Promise<ChatFact[]>;
 };
-const modes: Mode[] = ['portfolio', 'company', 'quote', 'market', 'article', 'learn'];
-type Plan = { mode: Mode; symbols: string[]; article?: Story };
+const modes: Mode[] = ['portfolio', 'activity', 'company', 'quote', 'market', 'article', 'learn'];
+type Plan = { mode: Mode; symbols: string[]; article?: Story; tradeSide?: 'buy' | 'sell' };
 function record(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null ? value as Record<string, unknown> : {};
 }
@@ -193,7 +195,8 @@ async function planQuestion(request: ChatRequest, history: ChatTurn[], items: In
   if (request.article) return { mode: 'article', article: request.article, symbols: [] };
   if (request.mode) return { mode: request.mode, symbols: [] };
   const result = record(await services.ask(
-    'Route this market chat question. Return JSON {"mode":"portfolio|company|quote|market|article|learn","symbols":["exact listing tickers"],"articleIndex":null}. ' +
+    'Route this market chat question. Return JSON {"mode":"portfolio|activity|company|quote|market|article|learn","symbols":["exact listing tickers"],"articleIndex":null}. ' +
+    'Use activity for questions asking to see the user’s recorded trades, purchases, sales, execution prices or position edits, including exited holdings. Include specific tickers only when the user names or refers to them. For purchases only or sales only, add tradeSide "buy" or "sell" respectively. ' +
     'Use quote for a price request, company for issuer news or analysis even outside the tracked list, portfolio for exposure, contributions, holdings or P/L, market for the overall session, article for a specific catalog story, learn only for timeless concepts. Resolve follow-ups using the conversation. ' +
     JSON.stringify({ question: request.question, history: conversation(history), tracked: items.map((i) => [i.symbol, i.name]),
       articles: catalog.map((st, i) => [i, st.symbol, st.title]) }),
@@ -208,7 +211,8 @@ async function planQuestion(request: ChatRequest, history: ChatTurn[], items: In
   for (const i of mentioned) if (!symbols.includes(i.symbol)) symbols.push(i.symbol);
   const mode = result.mode === 'learn' && symbols.length ? 'company' : result.mode as Mode;
   const index = result.articleIndex;
-  return { mode, symbols, article: mode === 'article' && typeof index === 'number' && Number.isInteger(index) ? catalog[index] : undefined };
+  return { mode, symbols, tradeSide: mode === 'activity' && (result.tradeSide === 'buy' || result.tradeSide === 'sell') ? result.tradeSide : undefined,
+    article: mode === 'article' && typeof index === 'number' && Number.isInteger(index) ? catalog[index] : undefined };
 }
 function conversation(turns: ChatTurn[]) {
   return turns.slice(-5).map(({ question, answer, article, facts }) => ({ question, answer, article: article?.title, references: facts.map((f) => f.label) }));
@@ -245,6 +249,18 @@ export async function answerQuestion(request: ChatRequest, history: ChatTurn[], 
     })),
   });
   if (plan.article && !publisherUrl(plan.article.url, services.newsMode)) return reply('This source is outside your selected news mode.');
+  const needsActivity = plan.mode === 'portfolio' || plan.mode === 'company' || plan.mode === 'activity';
+  const journal = needsActivity && services.activity ? await services.activity() : [];
+  const relevantActivity = journal.filter(row => (!plan.symbols.length || plan.symbols.includes(row.symbol)) &&
+    (!plan.tradeSide || row.kind === plan.tradeSide)).reverse();
+  const activity = relevantActivity.slice(0, plan.mode === 'activity' ? 20 : 12).map((row): Evidence => {
+    const label = row.symbol + ' · ' + activityLabels[row.kind] + ' · ' + new Date(row.at).toLocaleDateString();
+    return { label, detail: activityDetail(row), context: 'User-recorded position activity. ' + label + '. ' + activityDirection(row) };
+  });
+  if (plan.mode === 'activity') {
+    return reply(activity.length ? 'Your most recent recorded position activity' + (plan.symbols.length ? ' for ' + plan.symbols.join(', ') : '') +
+      '. Entries are dated when saved.' : 'There is no recorded position activity for this selection yet.', activity.slice(0, 20));
+  }
   if (plan.mode === 'article' && !plan.article) return reply('Which article do you mean? Tap Discuss beside its headline in the brief.');
   if (plan.mode === 'portfolio' && !items.some((i) => i.position)) return reply('Add a holding in Portfolio so I can calculate your exposure and daily contributions.');
   if ((plan.mode === 'company' || plan.mode === 'quote') && !plan.symbols.length) return reply('Which company or ticker would you like me to look up?');
@@ -279,6 +295,7 @@ export async function answerQuestion(request: ChatRequest, history: ChatTurn[], 
   const portfolio = plan.mode === 'portfolio' ? positionEvidence(items, quotes, industries, /\bovernight\b/i.test(question)) : undefined;
   const priceQuestion = /\b(?:overnight|after[ -]hours|extended[ -]hours|pre[ -]?market|saved prices?|clos(?:e|ing) prices?|quotes?)\b/i.test(question);
   if (portfolio) evidence.push(...portfolio.summary, ...portfolio.evidence);
+  evidence.push(...activity.slice(0, 12));
   // Routine portfolio analysis needs weights and session contributions. Include
   // individual quote types and times only if the user asks about pricing.
   const quoteSymbols = portfolio && !priceQuestion ? [] : symbols;
@@ -349,6 +366,7 @@ export async function answerQuestion(request: ChatRequest, history: ChatTurn[], 
   const instructions = 'Answer the question conversationally in English. For portfolio, company, market or article questions, ground each paragraph in the supplied evidence and cite its integer IDs. ' +
     'For concept questions explain directly. For a market recap the ETF quotes are US-listed proxies; distinguish them from indices. ' +
     'Respect observation dates and headlines marked preview only. Summarize reporting in your own words. Never claim to have read an unavailable article or infer a cause without evidence. ' +
+    'Use recorded position activity when it helps explain changes in exposure. An opening balance, correction or removal alone does not establish a purchase or sale. An execution price is historical and must never be used as a current quote. ' +
     'When alternate outlets are supplied for a blocked story, explain the event using those outlets and attribute their reporting. Do not infer that their articles say the same thing as the original. ' +
     (request.stock ? 'Analyze the selected stock. Briefly explain its recent issuer news and interpret its daily, weekly and year-to-date moves using the dated technical facts, ranges and trend measures. Explicitly address any unavailable period. ' : '') +
     (portfolio ? 'Write a substantive portfolio analysis in connected prose. Explain the direction and the holdings that drove or offset it using the supplied ranking by shares times price change. Compare contribution with portfolio weight where informative. Interpret concentration, overlapping industry exposure and the implications of relevant verified company developments. Distinguish a reported event from evidence that it caused a price move. Match the detail to the question. The app displays the portfolio value, session P/L, largest positions and industry mix separately; use the prose to interpret them. ' +

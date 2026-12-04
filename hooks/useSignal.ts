@@ -141,8 +141,8 @@ export function useSignal(showNews: boolean) {
     if (active.current) { pending.current = true; active.current.abort(); }
     else void run(true);
   };
-  const saveItems = async (items: Instrument[]) => {
-    await store.saveInstruments(items, state.current.snapshot.quotes);
+  const saveItems = async (items: Instrument[], execution?: { symbol: string; input: import('../lib/trades').TradeInput }) => {
+    await store.saveInstruments(items, state.current.snapshot.quotes, execution);
     update({ items });
     changed();
   };

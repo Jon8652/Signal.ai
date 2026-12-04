@@ -128,7 +128,7 @@ export default function Home() {
     Alert.alert(
       'Remove ' + i.symbol + '?',
       detailKind === 'Portfolio'
-        ? 'Remove this holding from your portfolio?'
+        ? 'This logs a removal. To record a sale and its price, use Edit position → Sell.'
         : 'Remove this listing from the watchlist?',
       [
         { text: 'Cancel', style: 'cancel' },
@@ -255,7 +255,7 @@ export default function Home() {
       </View>
       {item && !editor && (
         <Modal backdropColor={color.paper} animationType="none" onRequestClose={() => select('')}>
-          <StockDetail item={item} quote={quote} brief={snapshot.history[0]} detailKind={detailKind} settings={settings} apiKey={keys.qwen}
+          <StockDetail key={item.symbol} item={item} quote={quote} brief={snapshot.history[0]} detailKind={detailKind} settings={settings} apiKey={keys.qwen}
             onClose={() => select('')} onEdit={() => edit({ kind: 'Portfolio', item })} onRemove={() => remove(item)}
             onDiscuss={discuss} onAnalyze={() => {
               select('');
@@ -271,8 +271,8 @@ export default function Home() {
           kind={editor.kind}
           alpha={keys.alpha}
           onClose={() => edit(null)}
-          onSave={async (v) => {
-            await saveItems(upsertInstrument(items, v));
+          onSave={async (v, trade) => {
+            await saveItems(upsertInstrument(items, v).filter(i => i.watched || i.position), trade && { symbol: v.symbol, input: trade });
           }}
         />
       )}

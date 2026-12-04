@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { FlatList, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { priceText, valuation, type Brief, type Instrument, type Quote, type Story, type Settings } from '../lib/domain';
@@ -15,7 +15,8 @@ export function StockDetail({ item, quote, brief, detailKind, settings, apiKey, 
   const { s, mode } = useAppTheme();
   const styles = sheets[mode];
   const value = valuation(item, quote);
-  const stories = useMemo(() => brief?.stories.filter((story) => story.symbol === item.symbol) ?? [],
+  const [expanded, setExpanded] = useState(false);
+  const stories = useMemo(() => brief?.stories.filter((story) => story.symbol === item.symbol).sort((a, b) => b.published - a.published) ?? [],
     [brief?.stories, item.symbol]);
   const header = <View style={styles.section}>
     <Text style={s.text}>
@@ -59,6 +60,11 @@ export function StockDetail({ item, quote, brief, detailKind, settings, apiKey, 
   </View>;
   const footer = <View style={styles.section}>
     <View style={[s.card, styles.coverageBottom]}>
+      {stories.length > 2 && <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
+        accessibilityLabel={(expanded ? 'Show fewer headlines for ' : 'Show more headlines for ') + item.symbol}
+        onPress={() => setExpanded(value => !value)} style={{ paddingVertical: 8 }}>
+        <Text style={s.link}>{expanded ? 'Show fewer' : 'Show ' + (stories.length - 2) + ' more'}</Text>
+      </Pressable>}
       <Text style={s.small}>
         {brief?.coverage[item.symbol] || 'Checking sources'}
       </Text>
@@ -80,7 +86,7 @@ export function StockDetail({ item, quote, brief, detailKind, settings, apiKey, 
         <Text style={s.title}>{item.symbol}</Text>
         <Button secondary label="Close" onPress={onClose} />
       </View>
-      <FlatList data={stories} keyExtractor={(story) => story.url} style={{ flex: 1 }}
+      <FlatList data={expanded ? stories : stories.slice(0, 2)} keyExtractor={(story) => story.url} style={{ flex: 1 }}
         contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled"
         initialNumToRender={1} maxToRenderPerBatch={2} windowSize={5}
         ListHeaderComponent={header}

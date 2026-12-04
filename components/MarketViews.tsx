@@ -17,6 +17,7 @@ import { CompanyEvents } from './CompanyEvents';
 import { briefListings, portfolioSummary } from '../lib/portfolio';
 import { PortfolioCards, type PortfolioCardPreferences } from './PortfolioCards';
 import { PortfolioHistoryCard } from './PortfolioHistoryCard';
+import { PositionActivitySheet } from './PositionActivitySheet';
 import { briefSections, watchInsights } from '../lib/briefSections';
 import { largestMove, nextUnread } from '../lib/briefActivity';
 import { markPageRead } from '../lib/personalBrief';
@@ -106,6 +107,7 @@ export const Positions = memo(function Positions({
   onOpen: (i: Instrument) => void;
 } & PortfolioCardPreferences) {
   const { s, color } = useAppTheme();
+  const [showActivity, setShowActivity] = useState(false);
   const { height } = useWindowDimensions();
   // Revealing a prepared list takes priority over recalculating it with an incoming
   // quote batch. All valuations and row labels use the same map until it commits.
@@ -161,6 +163,8 @@ export const Positions = memo(function Positions({
       {!rows.length && <Card>
         <Text style={s.text}>{holding ? 'Enter your shares and average purchase price.' : 'Add a listing to follow its price and news.'}</Text>
       </Card>}
+      {holding && <Pressable accessibilityRole="button" onPress={() => setShowActivity(true)} style={{ alignSelf: 'flex-start', paddingVertical: 8 }}>
+        <Text style={s.link}>Position activity</Text></Pressable>}
     </View>
   ), [s, holding, notice, cards, rows.length, onAdd]);
   // Prepare only the screenful that a user can see on first navigation. Once opened,
@@ -176,6 +180,7 @@ export const Positions = memo(function Positions({
   return (
     <>
       {list}
+      {showActivity && active && <PositionActivitySheet onClose={() => setShowActivity(false)} />}
       {portfolio && active && showOvernight && <OvernightBreakdown overnight={portfolio.overnight}
         privateMode={privateMode} onClose={closeOvernight} />}
     </>

@@ -5,6 +5,7 @@ import { chatScrollTarget, followChatScroll, keyboardOverlap, type ChatFollow } 
 import { ChatMarkdown } from './ChatMarkdown';
 import { SourceSheet, SourcesButton } from './ChatSources';
 import { Button, Card, themedStyles, useAppTheme } from './ui';
+import { SavedChatSheet } from './SavedChatSheet';
 
 type State = ReturnType<typeof useMarketChat>;
 const starters = [
@@ -47,6 +48,7 @@ export function MarketChat({ chat, connected, onSetup }: { chat: State; connecte
   const [height, setHeight] = useState(0);
   const [inset, setInset] = useState(0);
   const [sourceTurn, setSourceTurn] = useState<number>();
+  const [library, setLibrary] = useState(false);
   const closeSources = useCallback(() => setSourceTurn(undefined), []);
   const openSources = useCallback((id: number) => { Keyboard.dismiss(); setSourceTurn(id); }, []);
   const shownSources = sourceTurn === undefined ? undefined : chat.pending && sourceTurn === chat.pendingId
@@ -98,8 +100,17 @@ export function MarketChat({ chat, connected, onSetup }: { chat: State; connecte
     <View ref={frame} collapsable={false} onLayout={measureOverlap} style={{ flex: 1, paddingBottom: inset }}>
       <View style={[s.between, styles.header]}>
         <Text style={s.title}>Chat</Text>
-        {(!!chat.turns.length || busy) && <Pressable accessibilityRole="button" onPress={chat.clear} style={styles.action}><Text style={s.link}>New chat</Text></Pressable>}
+        <View style={s.row}>
+          {!!chat.turns.length && <Pressable accessibilityRole="button" accessibilityLabel={chat.starred ? 'Unsave chat' : 'Save chat'}
+            accessibilityState={{ selected: chat.starred, disabled: chat.saving || busy }} disabled={chat.saving || busy}
+            onPress={() => void chat.changeStar()} style={styles.action}><Text style={[s.link, { fontSize: 22 }]}>{chat.starred ? '★' : '☆'}</Text></Pressable>}
+          <Pressable accessibilityRole="button" disabled={chat.saving} onPress={() => { Keyboard.dismiss(); setLibrary(true); }} style={styles.action}><Text style={s.link}>Saved chats</Text></Pressable>
+          {(!!chat.turns.length || busy) && <Pressable accessibilityRole="button" onPress={chat.clear} style={styles.action}><Text style={s.link}>New chat</Text></Pressable>}
+        </View>
       </View>
+      {!!chat.saveError && <View style={s.row}><Text accessibilityLiveRegion="polite" style={s.small}>{chat.saveError}</Text>
+        {chat.starred && <Button secondary label="Save again" onPress={() => void chat.changeStar(true)} />}</View>}
+      {!!chat.archivedMode && <Text style={[s.small, { paddingHorizontal: 16 }]}>Saved in {chat.archivedMode} mode. A new question starts a chat in your current mode.</Text>}
       <ScrollView ref={scroll} testID="chat-thread" keyboardShouldPersistTaps="handled" contentContainerStyle={styles.thread}
         onLayout={(e) => {
           geometry.current.viewport = e.nativeEvent.layout.height;
@@ -144,6 +155,9 @@ export function MarketChat({ chat, connected, onSetup }: { chat: State; connecte
         </View>
       </View>}
       {!!shownSources?.length && <SourceSheet sources={shownSources} onClose={closeSources} />}
+      {library && <SavedChatSheet onClose={() => setLibrary(false)} onOpen={saved => {
+        closeSources(); setLibrary(false); chat.openSaved(saved);
+      }} />}
     </View>
   );
 }

@@ -5,6 +5,55 @@ import { setImmediate } from 'node:timers/promises';
 import { defaultSettings } from '../lib/domain.ts';
 
 const prefix = '@signal/personal-v1/';
+test('trades commit with positions, survive restart and full exit, and restore without fabricated orders', async t => {
+  mockStorage(t);
+  const { applyTrade } = await import('../lib/trades.ts');
+  const { parseBackup, serializeBackup } = await import('../lib/backup.ts');
+  const rows = new Map();
+  let rejectWrite = false;
+  globalThis.startupDb = {
+    getItem: async key => rows.get(key) ?? null,
+    multiGet: async keys => keys.map(key => [key, rows.get(key) ?? null]),
+    multiSet: async pairs => {
+      if (rejectWrite) throw Error('disk full');
+      for (const [key, value] of pairs) rows.set(key, value);
+    },
+  };
+  const store = await import('../lib/storage.ts?trades=write');
+  const first = { symbol: 'NIO', name: 'NIO Inc.', exchange: 'NYSE', currency: 'USD', watched: true, position: { shares: '2', average: '10' } };
+  // Existing installs have balances but no historical orders.
+  rows.set(prefix + 'instruments', JSON.stringify([first]));
+  await store.saveInstruments([{ ...first, irUrl: 'https://ir.nio.com/' }]);
+  assert.deepEqual(await store.loadPositionActivity(), []);
+  const buy = { side: 'buy', shares: '0.5', price: '15' };
+  const more = applyTrade(first, buy);
+  assert.deepEqual(more.position, { shares: '2.5', average: '11' });
+  rejectWrite = true;
+  await assert.rejects(store.saveInstruments([more], {}, {symbol:'NIO', input:buy}), /disk full/);
+  rejectWrite = false;
+  assert.deepEqual(await store.loadPositionActivity(), []);
+  await store.saveInstruments([more], {}, {symbol:'NIO', input:buy});
+  await assert.rejects(store.saveInstruments([more], {}, { symbol:'NIO', input:buy }), /holding changed/);
+  assert.throws(() => applyTrade(more, { side:'sell', shares:'3', price:'20' }), /exceeds/);
+  const sale = { side:'sell', shares:'1.25', price:'20' };
+  const less = applyTrade(more, sale);
+  assert.equal(less.position.average, '11');
+  await store.saveInstruments([less], {}, {symbol:'NIO', input:sale});
+  assert.equal(applyTrade(less, sale).position, undefined);
+  await store.saveInstruments([], {}, {symbol:'NIO', input:sale});
+  const restarted = await import('../lib/storage.ts?trades=read');
+  const activity = await restarted.loadPositionActivity();
+  assert.deepEqual(activity.map(r => [r.kind, r.trade.price]), [['buy','15'],['sell','20'],['sell','20']]);
+  const data = { items:[], settings:defaultSettings, portfolioPage:'value', activity };
+  await restarted.restorePersonalData(parseBackup(serializeBackup(data)));
+  assert.deepEqual(await restarted.loadPositionActivity(), activity);
+  await restarted.restorePersonalData({ ...data, activity:undefined, items:[first] });
+  assert.deepEqual(await restarted.loadPositionActivity(), []);
+  await restarted.saveInstruments([{...first, position:{shares:'2', average:'8'}}]);
+  await restarted.saveInstruments([]);
+  await restarted.saveInstruments([first]);
+  assert.deepEqual((await restarted.loadPositionActivity()).map(v => v.kind), ['adjustment','removed','opening']);
+});
 function mockStorage(t) {
   const mockModule = code => ({ url: 'data:text/javascript,' + encodeURIComponent(code), shortCircuit: true });
   const hooks = registerHooks({ resolve(spec, context, next) {

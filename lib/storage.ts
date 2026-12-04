@@ -5,9 +5,12 @@ import { loadIndustries } from './industries';
 import { createSnapshotStore } from './snapshotStore';
 import { emptyHistory, recordObservation, type PortfolioHistory } from './portfolioHistory';
 import { dailyRefreshModule } from './dailySchedule';
+import { positionChanges, type PositionActivity, type TradeInput } from './trades';
+import { createChatLibrary } from './savedChats';
 import { restoreSettings, type BackgroundRefreshStatus, type Instrument, type PortfolioPage, type Quote, type Settings, type Keys } from './domain';
 
 const prefix = '@signal/personal-v1/';
+export const chatLibrary = createChatLibrary(AsyncStorage, prefix);
 let performanceRead: Promise<PortfolioHistory> | undefined;
 export function loadPerformanceHistory() {
   // Headless refresh, the chart and the activity share this JS runtime. Parse the
@@ -39,11 +42,16 @@ function withHistoryLock<T>(operation: () => Promise<T>) {
 export async function restorePersonalData(data: import('./backup').PersonalData) {
   await withHistoryLock(async () => {
     const history = data.performance ?? emptyHistory();
+    const trades = data.activity ?? [];
+    const chunks: [string, string][] = [];
+    for (let i = 0; i < trades.length; i += activityPageSize)
+      chunks.push([activityKey(i), JSON.stringify(trades.slice(i, i + activityPageSize))]);
     await AsyncStorage.multiSet([
       [prefix + 'instruments', JSON.stringify(data.items)],
       [prefix + 'settings', JSON.stringify(data.settings)],
       [prefix + 'portfolioPage', data.portfolioPage],
       [prefix + 'performance', JSON.stringify(history)],
+      [prefix + 'activityCount', JSON.stringify(trades.length)], ...chunks,
     ]);
     historyCommitted(history);
   });
@@ -119,11 +127,32 @@ export function savePerformanceQuotes(quotes: Record<string, Quote>) {
     }
   });
 }
-export const saveInstruments = (items: Instrument[], quotes: Record<string, Quote> = {}) =>
+const activityPageSize = 128;
+const activityKey = (offset: number) => prefix + 'activity/' + Math.floor(offset / activityPageSize);
+export function loadPositionActivity() {
+  return withHistoryLock(async (): Promise<PositionActivity[]> => {
+    const count = await read('activityCount', 0);
+    if (!count) return [];
+    const keys = Array.from({ length: Math.ceil(count / activityPageSize) }, (_, i) => activityKey(i * activityPageSize));
+    const chunks = await AsyncStorage.multiGet(keys);
+    return chunks.flatMap(([, chunk]) => JSON.parse(chunk ?? '[]') as PositionActivity[]).slice(0, count);
+  });
+}
+export const saveInstruments = (items: Instrument[], quotes: Record<string, Quote> = {}, execution?: { symbol: string; input: TradeInput }) =>
   withHistoryLock(async () => {
-    const previous = await loadPerformanceHistory();
+    const [priorItems, previous] = await Promise.all([loadInstruments(), loadPerformanceHistory()]);
     const history = recordObservation(previous, items, quotes);
     const writes: [string, string][] = [[prefix + 'instruments', JSON.stringify(items)]];
+    const changes = positionChanges(priorItems, items, Date.now(), execution);
+    if (changes.length) {
+      const count = await read('activityCount', 0);
+      const offset = count % activityPageSize;
+      const page: PositionActivity[] = offset ? JSON.parse(await AsyncStorage.getItem(activityKey(count)) ?? '[]') : [];
+      const appended = [...page.slice(0, offset), ...changes];
+      for (let i = 0; i < appended.length; i += activityPageSize)
+        writes.push([activityKey(count - offset + i), JSON.stringify(appended.slice(i, i + activityPageSize))]);
+      writes.push([prefix + 'activityCount', JSON.stringify(count + changes.length)]);
+    }
     if (history !== previous) writes.push([prefix + 'performance', JSON.stringify(history)]);
     await AsyncStorage.multiSet(writes);
     if (history !== previous) historyCommitted(history);

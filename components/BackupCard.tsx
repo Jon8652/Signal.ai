@@ -3,7 +3,7 @@ import { Text, View } from 'react-native';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import { localDay } from '../lib/domain';
 import { parseBackup, serializeBackup, type PersonalData } from '../lib/backup';
-import { loadPerformanceHistory } from '../lib/storage';
+import { loadPerformanceHistory, loadPositionActivity } from '../lib/storage';
 import { Button, Card, Field, errorText, useAppTheme } from './ui';
 
 type Files = {
@@ -32,7 +32,7 @@ export function BackupCard({ data, onRestore }: { data: PersonalData; onRestore:
       if (!password) throw Error('Enter the backup passphrase.');
       if (writing && (password.length < 10 || password !== confirmation))
         throw Error('Enter matching passphrases of at least 10 characters.');
-      const contents = writing ? serializeBackup({ ...data, performance: await loadPerformanceHistory() }) : undefined;
+      const contents = writing ? serializeBackup({ ...data, performance: await loadPerformanceHistory(), activity: await loadPositionActivity() }) : undefined;
       const uri = await files.chooseDocument(writing, 'Signal.ai-' + localDay() + '.signalbackup');
       if (!uri) return;
       if (contents !== undefined) {
@@ -47,13 +47,13 @@ export function BackupCard({ data, onRestore }: { data: PersonalData; onRestore:
   return <Card>
     <Text style={s.sub}>Backup and restore</Text>
     {!mode ? <>
-      <Text style={s.small}>Save your holdings, average costs, performance history, watchlist and preferences in an encrypted file. API keys stay on this phone.</Text>
+      <Text style={s.small}>Save holdings, average costs, position activity, performance history, watchlist and preferences in an encrypted file. Saved chats and API keys stay on this phone.</Text>
       <Button secondary label="Export encrypted backup" onPress={() => { say(''); setMode('export'); }} />
       <Button secondary label="Import information" onPress={() => { say(''); setMode('import'); }} />
     </> : <View style={{ gap: 10 }}>
       {preview ? <>
         <Text style={s.text}>{preview.items.filter(i => i.position).length} holdings · {preview.items.filter(i => i.watched).length} watched</Text>
-        <Text style={s.small}>Restoring replaces this phone’s holdings, watchlist and saved preferences. Existing API keys stay on this phone.</Text>
+        <Text style={s.small}>Restoring replaces holdings, position activity, watchlist and saved preferences. This backup contains {preview.activity?.length ?? 0} position activity entries.</Text>
       </> : <>
         <Text style={s.small}>{mode === 'export' ? 'Keep this passphrase somewhere safe. You’ll need it to restore on another phone.' : 'Enter the passphrase for your backup, then choose the file.'}</Text>
         <Field label="Backup passphrase" secureTextEntry autoCapitalize="none" maxLength={512} editable={!busy} value={password} onChangeText={pass} />
