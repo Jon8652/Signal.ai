@@ -6,7 +6,7 @@ import { localDay, type Instrument, type Settings } from './domain';
 import { eventDate } from './eventDates';
 import { earningsExhibit, officialDocument, releaseSummary, secHeaders } from './eventDocuments';
 import {
-  alibabaRelease, anchors, calendarHtml, cleanPage, DAY, eventScope, hkAnnouncements, issuerFor, latestEarnings, relevantEvents, secFilings,
+  alibabaRelease, anchors, calendarHtml, cleanPage, DAY, eventScope, hkAnnouncements, inWindow, issuerFor, latestEarnings, relevantEvents, secFilings,
   type Calendar, type CompanyEvent, type IssuerEvents
 } from './issuerEvents';
 import { checkActive, mapLimit, request, withDeadline } from './http';
@@ -16,6 +16,9 @@ import type { ResultsSummary } from './resultEvidence';
 
 const prefix = '@signal/personal-v1/events/1/';
 type IssuerUpdate = (symbol: string, record: IssuerEvents) => void;
+const calendarVersion = 2;
+const calendarLabel = /^(?:(?:financial|upcoming|investor) events|(?:financial|event|earnings) calendar|events(?:\s*(?:&|and)\s*presentations)?)$/i;
+const newsLabel = /^(?:news(?:room| releases)?|press releases?|financial news(?: releases)?|company announcements)$/i;
 const listeners = new Set<IssuerUpdate>();
 export function listenEvents(callback: IssuerUpdate) { listeners.add(callback); return () => { listeners.delete(callback); }; }
 export async function savedEvents(items: Instrument[]): Promise<Calendar> {
@@ -29,8 +32,9 @@ export async function savedEvents(items: Instrument[]): Promise<Calendar> {
 }
 let secNext = 0;
 async function secJson(url: string, settings: Settings, signal: AbortSignal) {
-  const start = Math.max(Date.now(), secNext); secNext = start + 250;
-  if (start > Date.now()) await new Promise(r => setTimeout(r, start - Date.now()));
+  const now = performance.now();
+  const start = Math.max(now, secNext); secNext = start + 250;
+  if (start > now) await new Promise(r => setTimeout(r, start - now));
   checkActive(signal);
   return JSON.parse(await request(url, { signal, headers: secHeaders(settings) }, 8000));
 }
@@ -78,22 +82,38 @@ async function discoverWebsite(item: Instrument, signal: AbortSignal) {
   }
 }
 const resultsTitle = /earnings|financial results|quarterly results|annual results|reports? (?:first|second|third|fourth|q[1-4])|financial report|業績|业绩/i;
-const preAnnouncement = /\b(?:to (?:report|announce|release)|will (?:report|release|announce)|sets? date|schedules?|to host|date of board meeting|notice of)\b/i;
+const preAnnouncement = /\b(?:to (?:report|announce|release|host)|will (?:report|release|announce|host)|sets? (?:the |a )?(?:date|conference call)|schedules?|announces? (?:the )?date|date of board meeting|notice of)\b/i;
+const uncertainDate = /\b(?:expected|estimated|tentative|provisional|postponed|cancelled|canceled|unconfirmed)\b/i;
+function scheduledDay(text: string) {
+  // A fiscal period end and a press release dateline can both precede the actual event.
+  for (const match of text.matchAll(/\b(?:on|for)\s+(?:(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\s+)?(?=(?:[A-Za-z]{3,9}\.?\s+\d{1,2}\b|\d{1,2}\s+[A-Za-z]|20\d\d-))/gi)) {
+    if (/\b(?:ended|ending|period|as of)\s*$/i.test(text.slice(0, match.index))) continue;
+    const tail = text.slice(match.index! + match[0].length);
+    if (!/^(?:[A-Za-z]{3,9}\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+20\d\d|\d{1,2}\s+[A-Za-z]{3,9}\.?[,]?\s+20\d\d|20\d\d-\d\d-\d\d)\b/i.test(tail)) continue;
+    const date = eventDate(tail); if (date) return date;
+  }
+}
 function fromReleasePage(html: string, url: string): CompanyEvent | undefined {
-  const title = plainText(html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1] || html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '').slice(0, 220);
+  const meta = html.match(/<meta\b[^>]*(?:property|name)=["']og:title["'][^>]*>/i)?.[0];
+  const title = [html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1], meta?.match(/content=["']([^"']+)/i)?.[1],
+    html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1]].map(raw => plainText(raw || '').split(/\s+\|\s+/)[0])
+    .find(t => resultsTitle.test(t) && !/^(?:earnings|quarterly results|financial results|annual results)$/i.test(t))?.slice(0, 220);
+  if (!title) return;
   const body = plainText(cleanPage(html));
-  if (!resultsTitle.test(title)) return;
   if (preAnnouncement.test(title)) return announcedDate(body, url, title);
   const dateTag = html.match(/<meta\b[^>]*(?:article:published_time|datePublished)[^>]*>/i)?.[0];
   const stamp = dateTag?.match(/content=["']([^"']+)/i)?.[1] || html.match(/"datePublished"\s*:\s*"([^"]+)"/i)?.[1] ||
+    html.match(/class=["'][^"']*field--name-field-nir-news-date[^"']*["'][^>]*>\s*<div[^>]*>([^<]+)/i)?.[1] ||
     html.match(/<time\b[^>]*datetime=["']([^"']+)/i)?.[1];
   const date = stamp && eventDate(stamp);
   if (date && /\brevenue[s]?\b|turnover|net sales|營業收入|营业收入/i.test(body)) return { ...date, title, url, kind: 'reported', source: 'Issuer release' };
 }
 function announcedDate(text: string, url: string, title: string): CompanyEvent | undefined {
-  const passage = text.match(/(?:will (?:be held|hold|release|report|announce|publish)|scheduled (?:for|to be held)|will take place)[^.]{0,260}/i)?.[0];
-  if (!passage || /expected|estimated|provisional|tentative/i.test(passage)) return;
-  const date = eventDate(passage);
+  if (uncertainDate.test(title)) return;
+  const passage = text.replace(/\bU\.S\./gi, 'US').replace(/\b([A-Za-z]{3})\.(?=\s+\d)/g, '$1')
+    .match(/(?:will (?:be held|hold|host|release|report|announce|publish)|scheduled (?:for|to be held)|will take place)[^.]{0,380}/i)?.[0];
+  if (passage && uncertainDate.test(passage)) return;
+  const date = scheduledDay(title) ?? (passage ? scheduledDay(passage) : undefined);
   return date && { ...date, title, url, source: 'Issuer announcement', kind: 'upcoming' };
 }
 
@@ -121,11 +141,12 @@ async function fetchIssuer(item: Instrument, settings: Settings, key: string, ol
   checkpoint: (record: IssuerEvents) => Promise<void>, directory: () => Promise<Tickers>) {
   const now = Date.now(), issuer = issuerFor(item), rows: CompanyEvent[] = [];
   let ir = issuer.ir || (old?.discoveryVersion === 1 ? old.ir : undefined), partial = false, successes = 0;
-  let corporateSite: string | undefined, secReport: CompanyEvent | undefined, irUnavailable = false;
+  let corporateSite: string | undefined, secReport: CompanyEvent | undefined, irUnavailable = false, calendarChecked = false;
   let discoveredPage: { url: string; document: Awaited<ReturnType<typeof officialDocument>> } | undefined;
   const prior = old?.entries || [];
   const snapshot = (entries: CompanyEvent[], incomplete: boolean): IssuerEvents => ({
     ir, scope: eventScope(item), checked: now, entries, incomplete, discoveryVersion: 1, irUnavailable,
+    calendarChecked, calendarVersion, searchChecked: old?.searchChecked,
     secReport: secReport || old?.secReport,
     secEnabled: !!secHeaders(settings), aiEnabled: !!key && !!settings.model,
   });
@@ -133,10 +154,11 @@ async function fetchIssuer(item: Instrument, settings: Settings, key: string, ol
     try {
       const result = await hkResults(issuer.hk, now, signal);
       rows.push(...result.entries); successes++;
+      calendarChecked = !result.notices.length;
       for (const notice of result.notices) {
         const doc = await officialDocument(notice, settings, signal);
         const next = announcedDate(doc.text, notice, 'Board meeting on financial results');
-        if (next && /(?:results|financial statements)/i.test(doc.text)) rows.push(next);
+        if (next && /(?:results|financial statements)/i.test(doc.text)) { rows.push(next); calendarChecked = true; }
       }
     } catch { partial = true; }
   }
@@ -206,51 +228,73 @@ async function fetchIssuer(item: Instrument, settings: Settings, key: string, ol
       const first = discoveredPage?.url === ir ? discoveredPage.document : await officialDocument(ir, settings, signal);
       if (!first.html || blockedPage.test(first.text.slice(0, 1200))) throw Error('Issuer page unavailable.');
       irUnavailable = false;
-      const pages = [{ url: ir, html: first.html }];
-      const links = anchors(cleanPage(first.html), ir).filter(a => a.url !== ir && a.url.split('#')[0] !== ir.split('#')[0]);
-      const calendar = links.find(a => /^(?:financial calendar|upcoming events|events(?: & presentations)?|event calendar|financial events)$/i.test(a.title));
+      const seen = new Set<string>();
+      const pages: { url: string; html: string }[] = [];
+      const canonical = (url: string) => url.split('#')[0].replace(/\/$/, '');
+      function inspect(url: string, { html, text }: { html: string; text: string }) {
+        if (blockedPage.test(text.slice(0, 1200))) throw Error('Issuer page unavailable.');
+        pages.push({ url, html });
+        const parsed = calendarHtml(html, url, now);
+        rows.push(...parsed);
+        if (parsed.some(e => e.kind === 'upcoming') || /(?:no (?:upcoming |scheduled )?events (?:to display|scheduled|available)|past events|upcoming events)/i.test(text) &&
+          /events|calendar/i.test(new URL(url).pathname)) calendarChecked = true;
+        const release = alibabaRelease(html, url) || fromReleasePage(html, url);
+        if (release) rows.push(release);
+      }
+      async function follow(url?: string) {
+        if (!url || seen.has(canonical(url)) || /\.pdf$/i.test(new URL(url).pathname)) return;
+        seen.add(canonical(url));
+        try {
+          const next = await officialDocument(url, settings, signal);
+          if (next.html) inspect(url, next);
+        } catch { partial = true; }
+      }
+      seen.add(canonical(ir)); inspect(ir, first);
+      // Issuers often put the only links to their calendar and news archive in the navigation.
+      const nav = anchors(first.html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, ''), ir);
+      const calendar = nav.find(a => calendarLabel.test(a.title) && !seen.has(canonical(a.url)));
+      await follow(calendar?.url);
+      const hasUpcomingEarnings = () => rows.some(e => e.kind === 'upcoming' && resultsTitle.test(e.title) && inWindow(e, now));
+      const issuerReleases = () => pages.flatMap(p => anchors(cleanPage(p.html), p.url));
+      let links = issuerReleases();
+      const announced = (a: { title: string }) => resultsTitle.test(a.title) && preAnnouncement.test(a.title);
+      const isReport = (a: { title: string }) => resultsTitle.test(a.title) && !preAnnouncement.test(a.title) && !/conference call|webcast|transcript/i.test(a.title) &&
+        !/^(quarterly results|earnings|financial results|annual results)$/i.test(a.title);
+      if ((!hasUpcomingEarnings() && !links.some(announced)) || (!links.some(isReport) && !latestEarnings(rows.filter(e => e !== secReport), now))) {
+        const index = nav.find(a => newsLabel.test(a.title) && !seen.has(canonical(a.url)));
+        if (index) {
+          await follow(index.url);
+          links = issuerReleases();
+        }
+      }
+      for (const a of links.filter(announced)) {
+        const event = announcedDate('', a.url, a.title);
+        if (event) rows.push(event);
+      }
+      // An announcement without the date in its headline needs its own document.
+      if (!hasUpcomingEarnings()) await follow(links.find(a => announced(a) && !scheduledDay(a.title))?.url);
       const release = links.find(a => new URL(ir!).hostname === 'www.alibabagroup.com' &&
         /^press releases?$/i.test(a.title) && /^\/en-US\/document-\d+$/.test(new URL(a.url).pathname)) ??
-        links.find(a => resultsTitle.test(a.title) && !/^(quarterly results|earnings|financial results|annual results)$/i.test(a.title));
-      for (const link of new Set([calendar?.url, release?.url])) if (link && !/\.pdf$/i.test(new URL(link).pathname)) {
-        try { const next = await officialDocument(link, settings, signal); if (next.html) pages.push({ url: link, html: next.html }); } catch { partial = true; }
+        links.find(a => isReport(a) && /(?:\breports?\b|announces?|release|公布)/i.test(a.title)) ?? links.find(isReport);
+      await follow(release?.url);
+      if (!hasUpcomingEarnings() && key && settings.model && !signal.aborted) {
+        // Only ask for extraction if the page actually contains a future date. Most
+        // empty or historical calendars can move directly to the announcement search.
+        const candidate = pages.find(p => {
+          if (!/calendar|events/i.test(new URL(p.url).pathname)) return false;
+          const text = plainText(cleanPage(p.html)).slice(0, 20000);
+          return Array.from(text.matchAll(/\b(?:20\d\d-\d\d-\d\d|[A-Za-z]{3,9}\.? \d{1,2},? 20\d\d|\d{1,2} [A-Za-z]{3,9} 20\d\d)\b/g))
+            .some(([raw]) => { const d = eventDate(raw); return d && d.day >= localDay(now) && d.day <= localDay(now + 90 * DAY); });
+        });
+        if (candidate) rows.push(...await readCalendarText(candidate.html, candidate.url, settings, key, signal));
       }
-      for (const page of pages) {
-        rows.push(...calendarHtml(page.html, page.url, now));
-        const reported = alibabaRelease(page.html, page.url) || fromReleasePage(page.html, page.url); if (reported) rows.push(reported);
-      }
-      if (key && settings.model && !rows.some(r => r.kind === 'upcoming' && relevantEvents([r], now).length) && !signal.aborted) {
-        const page = pages.find(p => p.url === calendar?.url) || pages[0];
-        rows.push(...await readCalendarText(page.html, page.url, settings, key, signal));
-      }
+      if (hasUpcomingEarnings()) calendarChecked = true;
       successes++;
-    } catch { partial = true; }
-  }
-  if (ir && key && settings.model && !latestEarnings(rows, now) && !signal.aborted) {
-    try {
-      const host = new URL(ir).hostname;
-      const identity = [item.name, item.symbol, issuer.local].filter(Boolean).join(' ');
-      const hits = await complete(settings, key, 'Find the most recent original quarterly, interim or annual earnings release and confirmed forthcoming earnings dates for ' +
-        identity + '. Search only the issuer site ' + host + '. Today is ' + localDay() + '. Return {"urls":["https://..."]}.', 'urls', signal);
-      const urls = Array.isArray(hits?.urls) ? hits.urls : [];
-      for (const raw of urls.filter((u: unknown) => typeof u === 'string').slice(0, 10).filter((u: string) => {
-        try { return issuerHostMatches(host, new URL(investorUrl(u)).hostname) && u !== ir; } catch { return false; }
-      }).slice(0, 3)) {
-        const doc = await officialDocument(raw, settings, signal);
-        if (!doc.html) continue;
-        const reported = fromReleasePage(doc.html, raw);
-        if (reported) {
-          rows.push(reported);
-          if (reported.kind === 'reported') irUnavailable = false;
-        }
-        rows.push(...calendarHtml(doc.html, raw, now));
-        successes++;
-      }
     } catch { partial = true; }
   }
   // An optional slower lookup must never discard official releases already found.
   // A completed check replaces superseded calendar dates. Retain previous releases through short outages.
-  const retained = (old?.entries || []).filter(e => e.kind === 'reported' || partial || !successes);
+  const retained = (old?.entries || []).filter(e => e.kind === 'reported' || partial || !calendarChecked);
   const entries = [...rows, ...retained];
   const cachedFilings = [...(old?.secReport ? [old.secReport] : []), ...prior].filter(e => e.url.startsWith('https://www.sec.gov/Archives/edgar/data/'));
   const issuerReport = latestEarnings(rows.filter(e => e !== secReport), now);
@@ -261,13 +305,47 @@ async function fetchIssuer(item: Instrument, settings: Settings, key: string, ol
   return snapshot(report ? [...upcoming, report] : upcoming, partial || !successes || !ir);
 }
 
+async function searchIssuerEvents(item: Instrument, record: IssuerEvents, settings: Settings, key: string, signal: AbortSignal) {
+  const ir = record.ir!;
+  const host = new URL(ir).hostname;
+  const identity = [item.name, item.symbol, issuerFor(item).local].filter(Boolean).join(' ');
+  const needsReport = !latestEarnings(record.entries);
+  const hits = await complete(settings, key, 'Find original issuer announcements or calendar pages confirming the next earnings release or earnings call within 90 days for ' +
+    identity + (needsReport ? '. Also find the most recent published earnings release' : '') +
+    '. Look in the official press archive as well as the financial calendar. Issuer site: ' + host + '. Today: ' + localDay() +
+    '. Exclude estimated dates and third-party calendars. Return {"urls":["exact search result URL"]}.', 'urls', signal);
+  const entries = [...record.entries];
+  let checked = !!record.calendarChecked, irUnavailable = record.irUnavailable;
+  const urls = new Set<string>();
+  for (const raw of Array.isArray(hits?.urls) ? hits.urls : []) {
+    if (typeof raw !== 'string') continue;
+    try { const url = investorUrl(raw); if (issuerHostMatches(host, new URL(url).hostname)) urls.add(url); } catch { }
+    if (urls.size >= 3) break;
+  }
+  for (const url of urls) {
+    checkActive(signal);
+    const doc = await officialDocument(url, settings, signal).catch(() => undefined);
+    if (!doc?.html || blockedPage.test(doc.text.slice(0, 1200))) continue;
+    const parsed = calendarHtml(doc.html, url);
+    const release = fromReleasePage(doc.html, url);
+    if (release) parsed.push(release);
+    const verified = relevantEvents(parsed);
+    if (verified.some(e => e.kind === 'upcoming')) checked = true;
+    if (verified.some(e => e.kind === 'reported')) irUnavailable = false;
+    entries.push(...verified);
+  }
+  const report = latestEarnings(entries);
+  const upcoming = relevantEvents(entries.filter(e => e.kind === 'upcoming')).slice(0, 39);
+  return { ...record, irUnavailable, calendarChecked: checked, searchChecked: Date.now(), entries: [...upcoming, ...(report ? [report] : [])] };
+}
+
 async function refreshDue(items: Instrument[], settings: Settings, key: string, parent: AbortSignal) {
   if (!items.length) return;
   const previous = await savedEvents(items);
   const due = items.filter(i => {
     const saved = previous[i.symbol];
     const official = issuerFor(i).ir;
-    return !saved || saved.discoveryVersion !== 1 || (!!official && saved.ir !== official) || saved.secEnabled !== !!secHeaders(settings) || saved.aiEnabled !== (!!key && !!settings.model) ||
+    return !saved || saved.calendarVersion !== calendarVersion || saved.discoveryVersion !== 1 || (!!official && saved.ir !== official) || saved.secEnabled !== !!secHeaders(settings) || saved.aiEnabled !== (!!key && !!settings.model) ||
       Date.now() - saved.checked >= (saved.incomplete ? 30 * 60000 : 3 * 3600000);
   }).sort((a, b) => (previous[a.symbol]?.checked || 0) - (previous[b.symbol]?.checked || 0) ||
     Number(!!issuerFor(b).hk) - Number(!!issuerFor(a).hk));
@@ -278,20 +356,40 @@ async function refreshDue(items: Instrument[], settings: Settings, key: string, 
     directory = undefined;
     throw error;
   });
+  async function save(symbol: string, record: IssuerEvents) {
+    checkActive(parent);
+    await AsyncStorage.setItem(prefix + symbol, JSON.stringify(record));
+    previous[symbol] = record;
+    for (const changed of listeners) changed(symbol, record);
+  }
   await mapLimit(due, 3, async item => {
     if (parent.aborted) return;
     const old = previous[item.symbol];
     const discovery = !issuerFor(item).ir && !(old?.discoveryVersion === 1 && old.ir);
     const job = withDeadline(discovery && key && settings.model ? 275000 : 45000, parent);
-    const save = async (record: IssuerEvents) => {
-      checkActive(parent);
-      await AsyncStorage.setItem(prefix + item.symbol, JSON.stringify(record));
-      for (const changed of listeners) changed(item.symbol, record);
-    };
+    const checkpoint = (record: IssuerEvents) => save(item.symbol, record);
     try {
-      await save(await fetchIssuer(item, settings, key, old, job.signal, save, getDirectory));
+      await checkpoint(await fetchIssuer(item, settings, key, old, job.signal, checkpoint, getDirectory));
     } catch { /* Interrupted work leaves the last completed issuer check intact. */ }
     finally { job.dispose(); }
+  });
+  // Publish every issuer's direct results before slower web searches. A 20-F
+  // establishes a historical report, never the next earnings date.
+  if (!key || !settings.model || parent.aborted) return;
+  const searches = items.filter(item => {
+    const row = previous[item.symbol];
+    return row?.ir && Date.now() - (row.searchChecked ?? 0) >= 3 * 3600000 &&
+      (!latestEarnings(row.entries) || !row.entries.some(e => e.kind === 'upcoming' && resultsTitle.test(e.title) && inWindow(e)));
+  }).sort((a, b) => (previous[a.symbol].searchChecked ?? 0) - (previous[b.symbol].searchChecked ?? 0));
+  await mapLimit(searches, 3, async item => {
+    if (parent.aborted) return;
+    const record = previous[item.symbol], job = withDeadline(90000, parent);
+    try {
+      const next = await searchIssuerEvents(item, record, settings, key, job.signal);
+      await save(item.symbol, next);
+    } catch {
+      if (!parent.aborted) await save(item.symbol, { ...record, searchChecked: Date.now() });
+    } finally { job.dispose(); }
   });
 }
 let active: { scope: string; abort: () => void; signal: AbortSignal; done: Promise<void> } | undefined;

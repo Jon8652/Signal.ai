@@ -58,15 +58,17 @@ export const CompanyEvents = memo(function CompanyEvents({ items, settings, apiK
   if (!items.length) return null;
   const rows = items.flatMap(item => cache[item.symbol]?.scope === eventScope(item) ? cache[item.symbol].entries
     .filter(event => event.kind === 'upcoming' && inWindow(event)).map(event => ({ item, event })) : []);
-  const partial = items.some(i => !cache[i.symbol] || cache[i.symbol].incomplete);
+  const records = items.map(i => cache[i.symbol]).filter((r, i) => r?.scope === eventScope(items[i]));
+  const checked = records.filter(r => r.calendarChecked).length;
   const entries = rows.sort((a, b) => {
     const delta = (a.event.at ?? Date.parse(a.event.day)) - (b.event.at ?? Date.parse(b.event.day));
     return delta || a.item.symbol.localeCompare(b.item.symbol);
   });
   return <Card>
     <Text style={s.sub}>Coming up</Text>
-    {!entries.length && <Text style={s.small}>No confirmed dates in the next 90 days.
-      {partial ? ' Some issuer sources are still unavailable or unchecked.' : ''}</Text>}
+    {!entries.length && <Text style={s.small}>{!records.length ? 'Awaiting the first issuer calendar check.' : checked === items.length
+      ? 'The checked issuer sources list no confirmed events in the next 90 days.' : 'No upcoming dates verified yet.'}</Text>}
+    {!!records.length && checked < items.length && <Text style={s.small}>Calendar coverage · {checked} of {items.length} listings verified. Other calendars are unavailable or still being checked.</Text>}
     {(show ? entries : entries.slice(0, 3)).map(({ item, event }) => <View key={item.symbol + event.url + event.day + event.title} style={{ gap: 8 }}>
       <View style={s.rule} /><EventRow item={item} event={event} settings={settings} apiKey={apiKey} />
     </View>)}

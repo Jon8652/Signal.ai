@@ -9,7 +9,10 @@ export function validDay(day: string) {
   return /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(n) && new Date(n).toISOString().slice(0, 10) === day;
 }
 // Keep undated times and all-day dates in the issuer's calendar. Convert only an actual zoned instant.
-export function eventDate(text: string): EventDate | undefined {
+export function eventDate(text: string, monthFirst = false): EventDate | undefined {
+  // Only interpret ambiguous numeric dates when the issuer calendar's format is known.
+  if (monthFirst) text = text.replace(/\b(\d{1,2})\/(\d{1,2})\/(20\d\d)\b/g,
+    (_, month: string, day: string, year: string) => year + '-' + month.padStart(2, '0') + '-' + day.padStart(2, '0'));
   text = text.replace(/\b([ap])\.m\./gi, '$1m')
     .replace(/\bEastern Standard Time\b/gi, 'EST').replace(/\bEastern Daylight Time\b/gi, 'EDT').replace(/\bEastern Time\b/gi, 'ET')
     .replace(/\bPacific Standard Time\b/gi, 'PST').replace(/\bPacific Daylight Time\b/gi, 'PDT').replace(/\bPacific Time\b/gi, 'PT')

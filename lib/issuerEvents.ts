@@ -7,7 +7,8 @@ export const DAY = 86400000;
 export type CompanyEvent = EventDate & { kind: 'upcoming' | 'reported'; title: string; url: string; source: string };
 export type IssuerEvents = {
   checked: number; ir?: string; entries: CompanyEvent[]; incomplete?: boolean; scope: string;
-  secEnabled?: boolean; aiEnabled?: boolean; discoveryVersion?: number; secReport?: CompanyEvent; irUnavailable?: boolean
+  secEnabled?: boolean; aiEnabled?: boolean; discoveryVersion?: number; secReport?: CompanyEvent; irUnavailable?: boolean;
+  calendarChecked?: boolean; calendarVersion?: number; searchChecked?: number;
 };
 export type Calendar = Record<string, IssuerEvents>;
 export type Issuer = { ir?: string; cik?: string; hk?: { code: string; id: number }; local?: string };
@@ -105,6 +106,7 @@ export function cleanPage(html: string) {
 }
 export function calendarHtml(html: string, base: string, now = Date.now()) {
   const entries: CompanyEvent[] = [];
+  const monthFirst = new URL(base).hostname === 'investors.broadcom.com' || /<html\b[^>]*\blang=["']en-US["']/i.test(html);
   function upcoming(title: string, date: EventDate | undefined, url: string) {
     if (date && topic.test(title) && !tentative.test(title)) entries.push({ ...date, title: title.slice(0, 220), url, kind: 'upcoming', source: 'Investor relations' });
   }
@@ -135,7 +137,7 @@ export function calendarHtml(html: string, base: string, now = Date.now()) {
     const labels = [...m[2].matchAll(/<(h[2-5]|td)\b[^>]*>([\s\S]*?)<\/\1>/gi)].map(n => plainText(n[2]));
     const title = link?.title ?? labels.find(label => topic.test(label)) ?? '';
     const stamp = eventDate(m[2].match(/<time[^>]*datetime=["']([^"']+)/i)?.[1] || '');
-    const date = stamp?.at !== undefined ? stamp : eventDate(text) ?? stamp;
+    const date = stamp?.at !== undefined ? stamp : eventDate(text, monthFirst) ?? stamp;
     if (!date) continue;
     // A past webcast is not evidence that results were actually published. Require the row to
     // link a release/report itself before putting it in Just reported.
@@ -143,7 +145,9 @@ export function calendarHtml(html: string, base: string, now = Date.now()) {
       !/presentation|webcast|conference|call\b|schedule|\bto (?:announce|release|report)|notice of/i.test(a.title) &&
       (/\.pdf(?:[?#]|$)|\/static-files\/|\/news-release|\/press-release/i.test(a.url) || /\b(?:announces|reports)\b/i.test(a.title)));
     if (release) entries.push({ ...date, title: release.title.slice(0, 220), url: release.url, kind: 'reported', source: 'Issuer release' });
-    if (/calendar|events/i.test(base) || /<time\b/i.test(m[2]) || /upcoming events/i.test(plainText(page.slice(Math.max(0, m.index! - 800), m.index))))
+    // A news archive dates its headlines by publication, including notices that announce a later event.
+    if (!release && !/\b(?:to (?:report|announce|release|host)|sets? (?:the )?date|notice of|will (?:report|announce|release))\b/i.test(title) &&
+      (/calendar|events/i.test(base) || /<time\b/i.test(m[2]) || /upcoming events/i.test(plainText(page.slice(Math.max(0, m.index! - 800), m.index)))))
       upcoming(title, date, link?.url || base);
   }
   return relevantEvents(entries, now);

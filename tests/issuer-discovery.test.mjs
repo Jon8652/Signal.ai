@@ -74,14 +74,18 @@ test('unknown listing reuses its saved Qwen discovery across reloads and replace
   cache.clear();
   let clock=instant;
   t.mock.method(Date,'now',() => clock);
-  let searches = 0, issuerReads = 0, directoryReads = 0;
+  let searches = 0, calendarSearches = 0, issuerReads = 0, directoryReads = 0;
   const other = 'https://quotes.example/OPAL';
   t.mock.method(globalThis,'fetch',async (url,init) => {
     if (url.includes('wikidata.org')) { directoryReads++; return Response.json({search:[]}); }
     if (url === config.base + '/responses') {
-      searches++;
       const req = JSON.parse(init.body);
       assert.equal(req.tools[0].type,'web_search');
+      if (req.input.includes('confirming the next earnings')) {
+        calendarSearches++;
+        return Response.json({status:'completed',output:[{type:'web_search_call',status:'completed',action:{type:'search',sources:[]}}]});
+      }
+      searches++;
       assert.match(req.input,/Opal Robotics Inc.*OPAL.*NASDAQ/);
       const links = [other,ir].map(url => ({symbol:item.symbol,url}));
       return Response.json({status:'completed',output:[
@@ -103,6 +107,7 @@ test('unknown listing reuses its saved Qwen discovery across reloads and replace
   const stored = (await savedEvents([item])).OPAL;
   assert.equal(stored.ir,ir);
   assert.equal(searches,1);
+  assert.equal(calendarSearches,1,'an investor day alone does not settle the next earnings date');
   assert.equal(issuerReads,1,'reuse the verified page for earnings parsing');
   assert.equal(directoryReads,1);
   assert.deepEqual(stored.entries.filter(e=>e.kind==='reported').map(e=>e.url),[ir+'q3.pdf']);
@@ -144,6 +149,71 @@ function submissions(cik,symbol) {
     accessionNumber:ids,primaryDocument:['board.htm','quarterly.htm','release.htm','prior.htm'],
   }}};
 }
+
+const nio=stock('NIO','NIO Inc.','NYSE');
+const nioArchive='https://ir.nio.com/news-events/news-releases';
+const nioNotice='https://ir.nio.com/news-releases/news-release-details/nio-inc-report-unaudited-third-quarter-2026-financial-results/';
+const nioTitle='NIO Inc. to Report Unaudited Third Quarter 2026 Financial Results';
+const nioPage='<title>News Release</title><meta property="og:title" content="'+nioTitle+'"><h1>News Release</h1>'+
+  '<article>SHANGHAI, Nov. 17, 2026. NIO Inc. will report its unaudited financial results for the quarter ended September 30, 2026 on Tuesday, December 1, 2026 before the U.S. markets open.</article>';
+function nioSubmissions() {
+  const cik=issuerFor(nio).cik, filing=submissions(cik,nio.symbol);
+  filing.filings.recent.form=['20-F'];
+  return Response.json(filing);
+}
+test('the brief discovers NIO’s undated advance headline via issuer navigation, independently of its annual filing', async t => {
+  cache.clear();
+  let now=Date.parse('2026-11-30T23:00Z');
+  t.mock.method(Date,'now',()=>now);
+  const urls=[];
+  t.mock.method(globalThis,'fetch',async url=>{
+    urls.push(url);
+    if(url.includes('/submissions/')) return nioSubmissions();
+    if(url===issuerFor(nio).ir) return page('<nav><a href="'+nioArchive+'">News Releases</a></nav>');
+    if(url===nioArchive) return page('<article><time datetime="2026-11-17">November 17, 2026</time><a href="'+nioNotice+'">'+nioTitle+'</a></article>');
+    if(url===nioNotice) return page(nioPage);
+    throw Error('Unexpected request '+url);
+  });
+  const settings={...config,secContact:'test@example.org'};
+  await refreshIssuerEvents([nio],settings,'',signal());
+  const record=(await savedEvents([nio])).NIO;
+  assert.ok(urls.includes(nioNotice));
+  assert.deepEqual(record.entries.filter(e=>e.kind==='upcoming').map(e=>[e.day,e.url]),[['2026-12-01',nioNotice]]);
+  assert.deepEqual(record.entries.filter(e=>e.kind==='reported').map(e=>e.title),['Annual report · Form 20-F']);
+  assert.equal(record.calendarChecked,true);
+  now=Date.parse('2026-12-04T12:00Z');
+  await refreshIssuerEvents([nio],settings,'',signal());
+  assert.deepEqual((await savedEvents([nio])).NIO.entries.map(e=>e.kind),['reported']);
+});
+
+test('a blocked issuer calendar and an existing 20-F still trigger advance notice search, verified against the original document', async t => {
+  cache.clear();
+  t.mock.method(Date,'now',()=>Date.parse('2026-11-30T23:00Z'));
+  const ir=issuerFor(nio).ir, blocked='https://ir.nio.com/press', tentative='https://ir.nio.com/tentative';
+  const offsite='https://example.org/nio-estimate', urls=[];
+  t.mock.method(globalThis,'fetch',async (url,init)=>{
+    urls.push(url);
+    if(url.includes('/submissions/')) return nioSubmissions();
+    if(url===ir || url===blocked) return page('Forbidden',403);
+    if(url===config.base+'/responses') {
+      assert.match(JSON.parse(init.body).input,/confirming the next earnings/);
+      return Response.json({status:'completed',output:[{type:'web_search_call',status:'completed',
+        action:{type:'search',sources:[offsite,blocked,tentative,nioNotice].map(url=>({url}))}}]});
+    }
+    if(url===tentative) return page(nioPage.replace('will report','will report on a tentative date'));
+    if(url===nioNotice) return page(nioPage);
+    throw Error('Unexpected request '+url);
+  });
+  const settings={...config,secContact:'test@example.org'};
+  await refreshIssuerEvents([nio],settings,'key',signal());
+  const record=(await savedEvents([nio])).NIO;
+  assert.equal(urls.includes(offsite),false);
+  assert.deepEqual(record.entries.filter(e=>e.kind==='upcoming').map(e=>[e.day,e.url]),[['2026-12-01',nioNotice]]);
+  assert.deepEqual(record.entries.filter(e=>e.kind==='reported').map(e=>e.title),['Annual report · Form 20-F']);
+  const requestCount=urls.length;
+  await refreshIssuerEvents([nio],settings,'key',signal());
+  assert.equal(urls.length,requestCount);
+});
 test('AMZN and CRWV use one latest qualifying SEC report for HTTP blocks and challenge pages, then keep it offline', async t => {
   cache.clear();
   t.mock.method(Date,'now',() => instant);

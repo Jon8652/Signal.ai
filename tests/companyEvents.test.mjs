@@ -75,6 +75,17 @@ test('Hong Kong disclosures match the local stock code, official document and HK
   assert.equal(entries.length,1); assert.equal(entries[0].at,Date.parse('2026-11-24T09:25Z'));
   assert.equal(notices.length,1); assert.ok(entries[0].url.startsWith('https://www1.hkexnews.hk/'));
 });
+
+test('Broadcom’s numeric earnings calendar preserves the Eastern call time without guessing other issuers’ dates', () => {
+  const row='<tr><td>12/09/2026 5:00 PM EST</td><td><a href="/q4">Q4 2026 Broadcom Earnings Conference Call</a></td></tr>';
+  const url=issuerFor({symbol:'AVGO'}).ir;
+  const events=calendarHtml(row,url,now);
+  assert.deepEqual(events.map(e=>[e.day,new Date(e.at).toISOString()]),[['2026-12-09','2026-12-09T22:00:00.000Z']]);
+  assert.deepEqual(calendarHtml(row,url,events[0].at+1),[]);
+  assert.deepEqual(calendarHtml(row,'https://europe.example/calendar',now),[]);
+  const notice='<article><time datetime="2026-12-01">December 1, 2026</time><a href="/release">Issuer to report quarterly results</a></article>';
+  assert.deepEqual(calendarHtml(notice,'https://issuer.example/news-events/news-releases',now),[]);
+});
 test('SEC submissions distinguish results and item 2.02 from unrelated or undated filings',()=>{
   const recent={form:['8-K','8-K','6-K','10-Q'],filingDate:Array(4).fill('2026-11-20'),items:['2.02,9.01','5.02','',''],
     primaryDocDescription:['','','Board change',''],acceptanceDateTime:Array(4).fill('2026-11-20T21:00:00.000Z'),
