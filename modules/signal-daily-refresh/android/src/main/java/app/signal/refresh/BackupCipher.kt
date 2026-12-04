@@ -12,7 +12,7 @@ import javax.crypto.spec.SecretKeySpec
 internal object BackupCipher {
   // The version binds the KDF, work factor, salt/IV lengths and authenticated cipher.
   private val magic = "SIGNALB1".toByteArray(Charsets.US_ASCII)
-  private const val maxPayload = 1_000_000
+  private const val maxPayload = 32 * 1024 * 1024
   private const val headerSize = 8 + 16 + 12
   private val random = SecureRandom()
 
@@ -34,7 +34,8 @@ internal object BackupCipher {
 
   fun seal(plain: String, password: String): ByteArray {
     val bytes = plain.toByteArray(Charsets.UTF_8)
-    require(bytes.size in 1..maxPayload && password.length >= 10) { "Use at least 10 characters for the backup passphrase." }
+    require(bytes.size in 1..maxPayload) { "Backup exceeds the 32 MiB file limit." }
+    require(password.length >= 10) { "Use at least 10 characters for the backup passphrase." }
     val header = ByteArray(headerSize).also { random.nextBytes(it); magic.copyInto(it) }
     return try { header + cipher(Cipher.ENCRYPT_MODE, header, password).doFinal(bytes) } finally { bytes.fill(0) }
   }

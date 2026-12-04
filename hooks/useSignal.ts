@@ -160,7 +160,7 @@ export function useSignal(showNews: boolean) {
   const restore = async (data: import('../lib/backup').PersonalData) => {
     const keys = await store.readKeys(data.settings);
     await store.restorePersonalData(data);
-    update({ ...data, keys });
+    update({ items: data.items, settings: data.settings, portfolioPage: data.portfolioPage, keys });
     changed();
   };
   const choosePortfolioPage = useCallback((portfolioPage: PortfolioPage) => {

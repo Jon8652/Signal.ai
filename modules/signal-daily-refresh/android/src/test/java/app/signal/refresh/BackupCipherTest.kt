@@ -11,7 +11,7 @@ class BackupCipherTest {
     assertEquals("Signal replacement phone", BackupCipher.open(file.inputStream(), "my portable passphrase"))
   }
   @Test fun portableAuthenticatedBackup() {
-    val contents = """{"items":[{"symbol":"XIACY","shares":"1.0025"}]}"""
+    val contents = """{"items":[{"symbol":"XIACY","shares":"1.0025"}],"savedChats":[{"answer":"${"已报告".repeat(125000)}"}]}"""
     val password = "a long passphrase 小米"
     val bytes = BackupCipher.seal(contents, password)
     assertFalse(bytes.toString(Charsets.UTF_8).contains("XIACY"))

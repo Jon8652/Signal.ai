@@ -4,7 +4,7 @@ import { getDailyRefreshSchedule, setDailyRefreshEnabled } from '../lib/dailySch
 
 type Schedule = Awaited<ReturnType<typeof getDailyRefreshSchedule>>;
 
-export function useDailySchedule(ready: boolean, enabled: boolean) {
+export function useDailySchedule(ready: boolean, enabled: boolean, times: number[]) {
   const [schedule, setSchedule] = useState<Schedule | null>(null);
   const queued = useRef(Promise.resolve());
   useEffect(() => {
@@ -15,7 +15,7 @@ export function useDailySchedule(ready: boolean, enabled: boolean) {
       queued.current = queued.current.then(async () => {
         if (!current) return;
         try {
-          await setDailyRefreshEnabled(enabled);
+          await setDailyRefreshEnabled(enabled, times);
           const status = await getDailyRefreshSchedule();
           if (current) setSchedule(status);
         } catch {
@@ -32,6 +32,6 @@ export function useDailySchedule(ready: boolean, enabled: boolean) {
       current = false;
       subscription.remove();
     };
-  }, [ready, enabled]);
+  }, [ready, enabled, times]);
   return Platform.OS === 'android' ? schedule : 'unavailable';
 }

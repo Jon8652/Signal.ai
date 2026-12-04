@@ -23,8 +23,9 @@ class DailyRefreshWorker(context: Context, params: WorkerParameters) : Coroutine
   override suspend fun doWork(): Result {
     val day = inputData.getString("day")
     val morning = inputData.getString("morningDay")
+    val generation = inputData.getLong("generation", 0)
     if (morning != null) {
-      when (withContext(Dispatchers.IO) { MorningRefresh.begin(applicationContext, morning) }) {
+      when (withContext(Dispatchers.IO) { MorningRefresh.begin(applicationContext, morning, generation) }) {
         MorningStart.SKIP -> return Result.success()
         MorningStart.RETRY -> return Result.retry()
         MorningStart.RUN -> Unit
@@ -71,7 +72,7 @@ class DailyRefreshWorker(context: Context, params: WorkerParameters) : Coroutine
     }
     if (morning != null) {
       if (!succeeded) return Result.retry()
-      withContext(Dispatchers.IO) { MorningRefresh.complete(applicationContext, morning) }
+      withContext(Dispatchers.IO) { MorningRefresh.complete(applicationContext, morning, generation) }
       return Result.success()
     }
     return if (succeeded || runAttemptCount >= (if (day == null) 1 else 3)) Result.success() else Result.retry()

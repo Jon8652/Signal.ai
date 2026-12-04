@@ -12,7 +12,8 @@ type DailyRefreshModule = {
   takeCloseOpen(): string | null;
   lastCloseSession(): { day: string; previous: string; closeAt: number };
   showCloseNotification(token: string, day: string, body: string): boolean;
-  setEnabled(enabled: boolean): Promise<void>;
+  pickRefreshTime(minute: number): Promise<number | null>;
+  setEnabled(enabled: boolean, times: number[]): Promise<void>;
   getSchedule(): Promise<Exclude<DailyRefreshSchedule, 'unavailable'>>;
   isRunActive(token: string): boolean;
   readLegacySnapshot(): Promise<string | null>;
@@ -24,8 +25,8 @@ export const dailyRefreshModule = Platform.OS === 'android'
   ? requireOptionalNativeModule<DailyRefreshModule>('SignalDailyRefresh')
   : null;
 
-export async function setDailyRefreshEnabled(enabled: boolean): Promise<void> {
-  await dailyRefreshModule?.setEnabled(enabled);
+export async function setDailyRefreshEnabled(enabled: boolean, times: number[]): Promise<void> {
+  await dailyRefreshModule?.setEnabled(enabled, times);
 }
 
 export async function getDailyRefreshSchedule(): Promise<DailyRefreshSchedule> {

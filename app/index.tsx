@@ -101,7 +101,7 @@ export default function Home() {
     };
   }, [nextList, tab]);
   const providerReady = keysStatus === 'ready';
-  const schedule = useDailySchedule(ready, settings.dailyRefresh);
+  const schedule = useDailySchedule(ready, settings.dailyRefresh, settings.refreshTimes);
   const openRecap = useCallback((closeDay: string) => {
     edit(null); select(''); setIntent({ closeDay }); go('Chat');
   }, [go]);

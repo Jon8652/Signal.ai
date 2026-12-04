@@ -1,19 +1,43 @@
 import { useEffect, useState } from 'react';
 import { Alert, AppState, Linking, Pressable, Switch, Text, View } from 'react-native';
-import { labelTime, type BackgroundRefreshStatus } from '../lib/domain';
+import { labelTime, normalizeRefreshTimes, type BackgroundRefreshStatus } from '../lib/domain';
 import { dailyRefreshModule, type DailyRefreshSchedule } from '../lib/dailySchedule';
 import { loadBackgroundStatus, subscribeBackgroundStatus } from '../lib/storage';
-import { Card, useAppTheme } from './ui';
+import { Button, Card, Field, useAppTheme } from './ui';
 
-export function BackgroundRefreshCard({ enabled, saved, schedule, onChange }: {
+const clockText = (m: number) => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+
+export function BackgroundRefreshCard({ enabled, saved, schedule, times, savedTimes, onChange, onTimesChange }: {
   enabled: boolean;
   saved: boolean;
+  times: number[];
+  savedTimes: number[];
+  onTimesChange: (times: number[]) => void;
   schedule: DailyRefreshSchedule | null;
   onChange: (enabled: boolean) => void;
 }) {
   const { s, color } = useAppTheme();
   const [history, setHistory] = useState<BackgroundRefreshStatus | null>();
   const [showHelp, setShowHelp] = useState(false);
+  const [editing, setEditing] = useState<{old?: number; text: string}>();
+  const [timeError, setTimeError] = useState('');
+  function select(minute: number, old?: number) {
+    if (times.includes(minute) && old !== minute) {
+      setTimeError('That time is already scheduled.');
+      return;
+    }
+    onTimesChange(normalizeRefreshTimes([...times.filter(t => t !== old), minute]));
+    setTimeError(''); setEditing(undefined);
+  }
+  async function pick(old?: number) {
+    setTimeError('');
+    const initial = old ?? ((times[times.length - 1] + 60) % 1440);
+    if (!dailyRefreshModule) { setEditing({ old, text: clockText(initial) }); return; }
+    try {
+      const minute = await dailyRefreshModule.pickRefreshTime(initial);
+      if (minute !== null) select(minute, old);
+    } catch { setEditing({ old, text: clockText(initial) }); }
+  }
   const [timing, setTiming] = useState<Awaited<ReturnType<NonNullable<typeof dailyRefreshModule>['getMorningTiming']>>>();
   useEffect(() => {
     let revision = 0;
@@ -27,10 +51,11 @@ export function BackgroundRefreshCard({ enabled, saved, schedule, onChange }: {
     void read();
     const timer = saved ? setInterval(() => { if (AppState.currentState === 'active') void read(); }, 60000) : undefined;
     return () => { revision++; clearInterval(timer); unsubscribe(); subscription.remove(); };
-  }, [saved, schedule]);
+  }, [saved, schedule, savedTimes]);
 
   function scheduleMessage() {
     if (enabled !== saved) return 'Save settings to turn daily refresh ' + (enabled ? 'on.' : 'off.');
+    if (enabled && times.join(',') !== savedTimes.join(',')) return 'Save settings to apply these times.';
     if (schedule === 'restricted') return 'Android is restricting Signal.ai’s background activity.';
     if (!saved) return '';
     if (schedule === null) return 'Checking the background schedule…';
@@ -48,7 +73,25 @@ export function BackgroundRefreshCard({ enabled, saved, schedule, onChange }: {
       <Switch accessibilityLabel="Daily background refresh" value={enabled} onValueChange={onChange}
         trackColor={{ true: color.green }} />
     </View>
-    <Text style={s.small}>Daily target · 4:00 am local time. A missed run stays queued for Wi-Fi or mobile data. Android can delay it while the battery is low or the phone is idle.</Text>
+    {enabled && <>
+      <Text style={s.label}>Refresh times · local time</Text>
+      {times.map(time => <View key={time} style={s.between}>
+        <Pressable accessibilityRole="button" accessibilityLabel={'Change refresh time ' + clockText(time)}
+          onPress={() => void pick(time)} style={{ paddingVertical: 10 }}><Text style={s.link}>{clockText(time)}</Text></Pressable>
+        {times.length > 1 && <Pressable accessibilityRole="button" accessibilityLabel={'Remove refresh time ' + clockText(time)}
+          onPress={() => { onTimesChange(times.filter(t => t !== time)); setTimeError(''); setEditing(undefined); }} style={{ padding: 10 }}>
+          <Text style={s.link}>Remove</Text></Pressable>}
+      </View>)}
+      {editing ? <>
+        <Field label="Refresh time (HH:MM)" maxLength={5} value={editing.text} onChangeText={text => setEditing({ ...editing, text })} />
+        <Button label="Apply time" onPress={() => {
+          if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(editing.text)) { setTimeError('Use a 24-hour time such as 07:30.'); return; }
+          const [h,m] = editing.text.split(':').map(Number); select(h * 60 + m, editing.old);
+        }} /><Button secondary label="Cancel" onPress={() => { setEditing(undefined); setTimeError(''); }} />
+      </> : <Button secondary label="Add refresh time" onPress={() => void pick()} />}
+      {!!timeError && <Text accessibilityLiveRegion="polite" style={s.small}>{timeError}</Text>}
+      <Text style={s.small}>Missed times share one catch-up refresh when connectivity returns. Android may delay a refresh while the battery is low or the phone is idle.</Text>
+    </>}
     {!!message && <Text accessibilityLiveRegion="polite" style={s.text}>{message}</Text>}
     {saved && !!timing?.nextAt && <Text style={s.small}>Next eligible run · {labelTime(timing.nextAt)}</Text>}
     {!!timing?.lastStart && <Text style={s.small}>Last Android attempt · {labelTime(timing.lastStart)}</Text>}

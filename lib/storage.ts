@@ -46,13 +46,15 @@ export async function restorePersonalData(data: import('./backup').PersonalData)
     const chunks: [string, string][] = [];
     for (let i = 0; i < trades.length; i += activityPageSize)
       chunks.push([activityKey(i), JSON.stringify(trades.slice(i, i + activityPageSize))]);
-    await AsyncStorage.multiSet([
+    const writes: [string, string][] = [
       [prefix + 'instruments', JSON.stringify(data.items)],
       [prefix + 'settings', JSON.stringify(data.settings)],
       [prefix + 'portfolioPage', data.portfolioPage],
       [prefix + 'performance', JSON.stringify(history)],
       [prefix + 'activityCount', JSON.stringify(trades.length)], ...chunks,
-    ]);
+    ];
+    if (data.savedChats !== undefined) await chatLibrary.restore(data.savedChats, writes);
+    else await AsyncStorage.multiSet(writes);
     historyCommitted(history);
   });
 }

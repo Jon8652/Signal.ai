@@ -110,6 +110,7 @@ export function Settings({
         </Text>
       </Card>
       <BackgroundRefreshCard enabled={v.dailyRefresh} saved={initial.dailyRefresh} schedule={schedule}
+        times={v.refreshTimes} savedTimes={initial.refreshTimes} onTimesChange={refreshTimes => set(old => ({ ...old, refreshTimes }))}
         onChange={(dailyRefresh) => set({ ...v, dailyRefresh })} />
       {Platform.OS === 'android' && <Card>
         <View style={s.between}><Text style={[s.sub, { flex: 1 }]}>US market close recap</Text>

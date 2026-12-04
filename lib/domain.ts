@@ -56,7 +56,7 @@ export type Brief = {
 export const newsModes = ['strict', 'normal', 'flexible'] as const;
 export type NewsMode = typeof newsModes[number];
 export type PortfolioPage = 'value' | 'heatmap';
-export type Settings = { base: string; model: string; topics: string; newsMode: NewsMode; dailyRefresh: boolean; privateMode: boolean; secContact?: string; closeAlerts?: boolean };
+export type Settings = { base: string; model: string; topics: string; newsMode: NewsMode; dailyRefresh: boolean; refreshTimes: number[]; privateMode: boolean; secContact?: string; closeAlerts?: boolean };
 export type Keys = { qwen: string; alpha: string };
 export type Snapshot = {
   quotes: Record<string, Quote>;
@@ -70,12 +70,19 @@ export type BackgroundRefreshStatus = {
 };
 export const defaultSettings: Settings = {
   dailyRefresh: true,
+  refreshTimes: [7 * 60],
   privateMode: false,
   newsMode: 'normal',
   base: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
   model: '',
   topics: '',
 };
+
+export function normalizeRefreshTimes(value: unknown): number[] {
+  if (!Array.isArray(value) || !value.length || !value.every(v => Number.isInteger(v) && v >= 0 && v < 1440))
+    throw Error('Choose at least one valid refresh time.');
+  return [...new Set<number>(value)].sort((a, b) => a - b);
+}
 
 export function restoreSettings(saved: Partial<Settings> | null): Settings {
   if (!saved) return { ...defaultSettings };
@@ -87,6 +94,7 @@ export function restoreSettings(saved: Partial<Settings> | null): Settings {
     topics: saved.topics ?? defaultSettings.topics,
     newsMode,
     dailyRefresh: saved.dailyRefresh !== false,
+    refreshTimes: normalizeRefreshTimes(saved.refreshTimes ?? defaultSettings.refreshTimes),
     ...(saved.closeAlerts ? { closeAlerts: true } : {}),
     privateMode: saved.privateMode === true,
     ...(saved.secContact ? { secContact: saved.secContact } : {}),

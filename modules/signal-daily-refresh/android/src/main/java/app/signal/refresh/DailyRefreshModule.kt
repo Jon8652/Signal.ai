@@ -1,6 +1,10 @@
 package app.signal.refresh
 
 import android.app.ActivityManager
+import android.app.TimePickerDialog
+import android.text.format.DateFormat
+import expo.modules.kotlin.Promise
+import expo.modules.kotlin.functions.Queues
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
@@ -76,9 +80,19 @@ class DailyRefreshModule : Module() {
       DailyRefreshWorker.isActiveRun(token) && CloseNotification.show(context, day, body)
     }
 
-    AsyncFunction("setEnabled") Coroutine { enabled: Boolean ->
+    AsyncFunction("pickRefreshTime") { minute: Int, promise: Promise ->
+      val activity = appContext.currentActivity
+      if (activity == null) promise.resolve(null)
+      else {
+        val picker = TimePickerDialog(activity, { _, hour, min -> promise.resolve(hour * 60 + min) },
+          minute / 60, minute % 60, DateFormat.is24HourFormat(activity))
+        picker.setOnCancelListener { promise.resolve(null) }
+        picker.show()
+      }
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("setEnabled") Coroutine { enabled: Boolean, minutes: List<Int> ->
       withContext(Dispatchers.IO) {
-        MorningRefresh.enable(context, enabled)
+        MorningRefresh.enable(context, enabled, minutes)
         Unit
       }
     }

@@ -93,6 +93,7 @@ export function useMarketChat(items: Instrument[], snapshot: Snapshot, settings:
   }
   async function submit(preset?: ChatRequest) {
     const request = preset ?? { question: draft.trim(), article };
+    const libraryRevision = chatLibrary.revision;
     if (active.current || libraryBusy.current || !request.question.trim()) return;
     const differentMode = session.current.mode && session.current.mode !== settings.newsMode;
     const previous = differentMode ? [] : turns;
@@ -141,7 +142,7 @@ export function useMarketChat(items: Instrument[], snapshot: Snapshot, settings:
         const next = [...previous, { ...turn, id: ticket }];
         const current = session.current;
         if (current.id) {
-          try { await chatLibrary.save(current.id, settings.newsMode, next); }
+          try { await chatLibrary.save(current.id, settings.newsMode, next, libraryRevision); }
           catch { if (session.current === current) setSaveError('The latest reply could not be saved.'); }
         }
         if (generation.current === ticket) setTurns(next);
