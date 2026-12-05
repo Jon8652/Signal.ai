@@ -20,7 +20,7 @@ const hooks = registerHooks({ resolve(name, context, next) {
   if (context.parentURL?.includes('/lib/') && name.startsWith('.') && !name.endsWith('.ts')) return next(name + '.ts', context);
   return next(name, context);
 } });
-const { runBackgroundRefresh, refreshForeground, expediteForegroundRefresh } = await import('../lib/signalRefresh.ts');
+const { runBackgroundRefresh, refreshForeground, expediteForegroundRefresh, continueNews } = await import('../lib/signalRefresh.ts');
 test.after(() => hooks.deregister());
 const pause = () => {
   let resolve;
@@ -347,6 +347,88 @@ test('an already cancelled parent request never calls a provider', async () => {
     await assert.rejects(() => request('https://example.com', { signal: controller.signal }), /interrupted/);
     assert.equal(sent, 0);
   } finally { globalThis.fetch = fetch; }
+});
+
+test('opening a stale brief arms Android before the first UI idle frame; going Home joins the same requests', async t => {
+  const {input, api, data, brief} = fixture();
+  input.settings.dailyRefresh = false;
+  const frames = idleFrames(t), queued = [], started = pause(), finish = pause();
+  let calls = 0;
+  api.getBrief = async (_items, _settings, key, _previous, publish) => {
+    calls++;
+    assert.equal(key, 'ai');
+    await publish({...brief(), partial: true}); started.resolve(); await finish.promise;
+    return brief();
+  };
+  const onNewsNeeded = at => queued.push(at);
+  const controller = new AbortController();
+  const opening = refreshForeground(input, false, controller.signal, {onNewsNeeded});
+  await until(frames.pending);
+  assert.equal(queued.length, 1);
+  const continuation = continueNews(queued[0], new AbortController().signal);
+  frames.run(); await until(frames.pending); frames.run(); await started.promise;
+  assert.equal(data.snapshot.history[0].partial, true);
+  finish.resolve(); await opening;
+  assert.equal(await continuation, 'updated');
+  assert.equal(calls, 1);
+  assert.equal(data.reads.length, 1);
+  assert.deepEqual(data.status, {}, 'morning status is independent');
+  // Finish the issuer idle turn, then let further automatic opens run normally.
+  if (frames.pending()) frames.run();
+  delete globalThis.requestIdleCallback;
+  await foreground(input, false, {onNewsNeeded});
+  assert.equal(queued.length, 1, 'a completed cached brief needs no job');
+  await foreground(input, true, {onNewsNeeded});
+  assert.equal(queued.length, 2, 'an explicit refresh has its own request');
+});
+
+test('a cold continuation recovers saved partial news with the schedule off, coalesces retries, and an automatic reopen reuses it', async () => {
+  const {input, api, data, brief} = fixture();
+  input.settings.dailyRefresh = false;
+  const partial = {...brief(), partial:true, stories:[{title:'Saved evidence'}]};
+  data.snapshot.history = [partial];
+  const requestedAt = Date.now(), started = pause(), finish = pause();
+  let reads = 0, issuers = 0;
+  api.refreshIssuerEvents = async () => { issuers++; };
+  api.getBrief = async (_items, _settings, key, saved) => {
+    assert.equal(key, 'ai'); assert.deepEqual(saved.stories, partial.stories);
+    reads++; started.resolve(); await finish.promise; return brief();
+  };
+  const signal = new AbortController().signal;
+  const recovery = continueNews(requestedAt, signal);
+  await started.promise;
+  assert.deepEqual(data.reads, []);
+  assert.equal(issuers, 0);
+  assert.equal(await runBackgroundRefresh(), 'skipped', 'a pending morning job keeps its own completion state');
+  const retry = continueNews(requestedAt, signal);
+  const reopen = foreground(input);
+  finish.resolve();
+  assert.equal(await recovery, 'updated');
+  assert.equal(await retry, 'updated');
+  await reopen;
+  assert.equal(reads, 1);
+  assert.equal(data.snapshot.completedBrief.origin,'background');
+  assert.equal(data.reads.length,1,'only the reopen fetches quotes');
+});
+
+test('undelivered news remains retryable and stopping a waiting Android worker leaves the live refresh alone', async () => {
+  const {input, api, data, brief} = fixture(), requestedAt=Date.now();
+  const started = pause(), finish = pause(), controller = new AbortController();
+  const partial = {...brief(), coverage:{Market:'Verified',META:'Lookup unavailable'}};
+  api.getBrief = async () => { started.resolve(); await finish.promise; return partial; };
+  const opening=foreground(input,true);
+  await started.promise;
+  const waiting=continueNews(requestedAt,controller.signal);
+  controller.abort();
+  assert.equal(await waiting,'skipped');
+  finish.resolve(); await opening;
+  assert.deepEqual(data.snapshot.history[0],partial);
+  const signal = new AbortController().signal;
+  assert.equal(await continueNews(requestedAt,signal),'failed');
+  assert.equal(data.snapshot.completedBrief,undefined);
+  api.getBrief=async()=>brief();
+  assert.equal(await continueNews(requestedAt,signal),'updated');
+  assert.equal(data.snapshot.completedBrief.origin,'background');
 });
 
 test('switching from Normal to an older Flexible cache shows rechecked morning coverage before providers finish', async () => {

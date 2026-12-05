@@ -68,6 +68,7 @@ export async function getBrief(
   onSourcesReady?: (brief: Brief) => Promise<void>,
   signal?: AbortSignal,
   automaticOpen = false,
+  requestState?: Pick<NonNullable<Brief['pendingSearch']>, 'requestedAt' | 'scope'>,
 ): Promise<Brief> {
   const mode = settings.newsMode ?? 'normal';
   const stories: Story[] = [];
@@ -81,6 +82,11 @@ export async function getBrief(
   const pages = new Map<string, Promise<Story | null>>();
   const saved = previous && reviewSavedBriefs([previous], listings, mode)[0];
   const checked = Date.now();
+  const priorSearch = saved?.pendingSearch;
+  const resume = priorSearch && requestState && priorSearch.requestedAt === requestState.requestedAt &&
+    priorSearch.scope === requestState.scope && saved.day === localDay(checked) && checked >= saved.checked && checked - saved.checked < 60 * 60000;
+  const resumedSymbols = new Set<string>(resume ? priorSearch.searched : []);
+  const searched = new Set(resumedSymbols);
   const reusable = new Map(saved?.stories.filter((s) => s.accessCheckedAt && s.accessCheckedAt <= checked &&
     checked - s.accessCheckedAt < 15 * 60000 && recentArticle(s.published, checked, mode)).map((s) => [s.url, s]));
   // Bound full article downloads across the whole brief so their responses do
@@ -122,8 +128,8 @@ export async function getBrief(
   const broad = mode !== 'strict';
   const prepare = createNewsTextCache();
   let lastCheckpoint = -Infinity;
-  async function checkpoint() {
-    if (!onSourcesReady || !stories.length || Date.now() - lastCheckpoint < 4000) return;
+  async function checkpoint(completedBatch = false) {
+    if (!onSourcesReady || (!completedBatch && (!stories.length || Date.now() - lastCheckpoint < 4000))) return;
     checkActive(signal);
     lastCheckpoint = Date.now();
     await onSourcesReady(snapshot(undefined, true));
@@ -215,13 +221,15 @@ export async function getBrief(
     const eligible = stories.filter((s) => recentArticle(s.published, checked, mode));
     const updated = { ...coverage };
     for (const story of saved?.stories || []) {
-      if ((partial || (updated[story.symbol] && (broad || updated[story.symbol] === 'Lookup unavailable') && !pages.has(story.url))) &&
+      if ((partial || resumedSymbols.has(story.symbol) ||
+        (updated[story.symbol] && (broad || updated[story.symbol] === 'Lookup unavailable') && !pages.has(story.url))) &&
           recentArticle(story.published, checked, mode)) eligible.push(story);
     }
     const unique = uniqueHeadlines(eligible.sort((a, b) => b.published - a.published), broad);
     for (const s of unique) if (updated[s.symbol] === 'No new verified headlines') updated[s.symbol] = 'Verified';
     const { ordered, insights, curated } = selectEvidence(unique, ranking, mode);
-    return { day: localDay(checked), checked, newsMode: mode, stories: ordered, coverage: updated, curated, insights, ...(partial ? { partial: true } : {}) };
+    return { day: localDay(checked), checked, newsMode: mode, stories: ordered, coverage: updated, curated, insights,
+      ...(partial ? { partial: true } : {}), ...(partial && requestState && searched.size ? { pendingSearch: { ...requestState, searched: [...searched] } } : {}) };
   }
   checkActive(signal);
   if ((broad || signal) && key && settings.model && onSourcesReady) {
@@ -232,7 +240,8 @@ export async function getBrief(
   if (key && settings.model) {
     const batches: (Listing | undefined)[][] = [];
     const batchSize = broad ? 3 : 8;
-    for (let i = 0; i < groups.length; i += batchSize) batches.push(groups.slice(i, i + batchSize));
+    const pending = groups.filter(item => !searched.has(item?.symbol || market));
+    for (let i = 0; i < pending.length; i += batchSize) batches.push(pending.slice(i, i + batchSize));
     await mapLimit(batches, 2, async (batch) => {
       checkActive(signal);
       const candidates = batch.map((item) => ({
@@ -265,9 +274,13 @@ export async function getBrief(
           }
         }
       });
+      checkActive(signal);
+      for (const item of batch) searched.add(item?.symbol || market);
+      if (requestState) await checkpoint(true);
     });
   }
-  const collected = snapshot();
+  const searchIncomplete = !!(requestState && key && settings.model && groups.some(item => !searched.has(item?.symbol || market)));
+  const collected = snapshot(undefined, searchIncomplete);
   checkActive(signal);
   if (key && settings.model && collected.stories.length) {
     // The only generated output consumed by the UI is a list of indices into fetched evidence.

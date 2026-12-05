@@ -110,6 +110,11 @@ class DailyRefreshModule : Module() {
     }
 
     Function("isRunActive") { token: String -> DailyRefreshWorker.isActiveRun(token) }
+    AsyncFunction("queueNewsContinuation") Coroutine { requestedAt: Double ->
+      withContext(Dispatchers.IO) {
+        DailyRefreshWorker.enqueueNews(context, requestedAt.toLong())
+      }
+    }
     AsyncFunction("getMorningTiming") Coroutine { ->
       withContext(Dispatchers.IO) { MorningRefresh.timing(context) }
     }

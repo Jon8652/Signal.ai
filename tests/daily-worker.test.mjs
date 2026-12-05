@@ -14,6 +14,7 @@ test('the headless entry reports refresh outcomes and honors Android cancellatio
     } },
     native: { isRunActive: () => active, finishRun: (id, ok) => results.push([id, ok]) },
     run: (signal) => refresh(signal),
+    continue: (at,signal) => { assert.equal(at,123456); return refresh(signal); },
     close: (day, id, signal) => {
       assert.equal(day, '2026-11-27');
       assert.equal(id, 'after-hours');
@@ -27,7 +28,7 @@ test('the headless entry reports refresh outcomes and honors Android cancellatio
     if (!ctx.parentURL?.endsWith('/dailyRefreshTask.ts')) return next(spec, ctx);
     if (spec === 'react-native') return code('export const Platform={OS:"android"},AppRegistry=globalThis.signalWorkerTest.app,DeviceEventEmitter=globalThis.signalWorkerTest.events');
     if (spec === './dailySchedule') return code('export const dailyRefreshModule=globalThis.signalWorkerTest.native');
-    if (spec === './signalRefresh') return code('export const runBackgroundRefresh=globalThis.signalWorkerTest.run');
+    if (spec === './signalRefresh') return code('export const runBackgroundRefresh=globalThis.signalWorkerTest.run,continueNews=globalThis.signalWorkerTest.continue');
     if (spec === './closeRecapService') return code('export const notifyUsClose=globalThis.signalWorkerTest.close');
     return next(spec, ctx);
   } });
@@ -64,6 +65,24 @@ test('the headless entry reports refresh outcomes and honors Android cancellatio
     await pending;
     assert.deepEqual(results.pop(), ['running', false]);
     assert.equal(listeners.size, 0);
+    const news = handlers.get('signal.continue-news');
+    refresh = async () => 'updated';
+    await news({token:'handoff', requestedAt:123456});
+    assert.deepEqual(results.pop(), ['handoff',true]);
+    await news({token:'malformed'});
+    assert.deepEqual(results.pop(), ['malformed',false]);
+    const begun = Promise.withResolvers();
+    refresh = async signal => {
+      begun.resolve();
+      await new Promise(r=>signal.addEventListener('abort',r,{once:true}));
+      return 'failed';
+    };
+    const recovery = news({token:'offline', requestedAt:123456});
+    await begun.promise;
+    for(const handle of listeners) handle('offline');
+    await recovery;
+    assert.deepEqual(results.pop(), ['offline',false]);
+    assert.equal(listeners.size,0);
   } finally {
     delete globalThis.signalWorkerTest;
     hooks.deregister();

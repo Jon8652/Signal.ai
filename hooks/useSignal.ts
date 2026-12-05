@@ -2,7 +2,7 @@ import { startTransition, useCallback, useEffect, useMemo, useRef, useState } fr
 import { AppState } from 'react-native';
 import { defaultSettings, localDay, visibleBriefHistory, type Instrument, type Keys, type PortfolioPage, type Settings, type Snapshot } from '../lib/domain';
 import { dailyRefreshModule } from '../lib/dailySchedule';
-import { expediteForegroundRefresh, refreshForeground } from '../lib/signalRefresh';
+import { expediteForegroundRefresh, listenForRecoveredNews, refreshForeground } from '../lib/signalRefresh';
 import { broaderNewsPreview, createBriefReviewer } from '../lib/companyNews';
 import * as store from '../lib/storage';
 
@@ -71,6 +71,7 @@ export function useSignal(showNews: boolean) {
             if (pending.current) { manual = true; pending.current = false; }
           }
           await refreshForeground({ items, settings, keys }, manual, controller.signal, {
+            onNewsNeeded: started => { void dailyRefreshModule?.queueNewsContinuation(started).catch(() => {}); },
             onPhase: (phase) => { if (valid()) setPhase(phase); },
             onSnapshot: (snapshot) => {
               if (valid() && state.current.snapshot !== snapshot) startTransition(() => update({ snapshot }));
@@ -119,13 +120,15 @@ export function useSignal(showNews: boolean) {
       if (active.current) reconnected.current = true;
       else void run(false);
     });
-    const unsubscribe = store.subscribeBackgroundStatus(() => {
-      if (!loaded.current || active.current) return;
+    const reloadSaved = () => {
+      if (!loaded.current || active.current || AppState.currentState !== 'active') return;
       const version = revision.current;
       void store.loadSnapshot(state.current.settings.newsMode).then(snapshot => {
         if (!cancelled && !active.current && version === revision.current) update({ snapshot });
       }).catch(() => {});
-    });
+    };
+    const unsubscribe = store.subscribeBackgroundStatus(reloadSaved);
+    const stopRecovery = listenForRecoveredNews(reloadSaved);
     return () => {
       cancelled = true;
       mounted.current = false;
@@ -134,6 +137,7 @@ export function useSignal(showNews: boolean) {
       sub.remove();
       network?.remove();
       unsubscribe();
+      stopRecovery();
     };
   }, [run, update]);
   const changed = () => {

@@ -2,7 +2,7 @@ import { AppRegistry, DeviceEventEmitter, Platform } from 'react-native';
 import { dailyRefreshModule } from './dailySchedule';
 
 if (Platform.OS === 'android') {
-  const task = (close: boolean) => async ({ token, day }: { token: string; day?: string }) => {
+  const task = (kind: 'morning' | 'close' | 'news') => async ({ token, day, requestedAt }: { token: string; day?: string; requestedAt?: number }) => {
     const native = dailyRefreshModule;
     if (!native) return;
     const controller = new AbortController();
@@ -13,10 +13,13 @@ if (Platform.OS === 'android') {
     try {
       // A constraint or an opt-out may have cancelled the work during a cold JS launch.
       if (native.isRunActive(token)) {
-        if (close && day) {
+        if (kind === 'close' && day) {
           const { notifyUsClose } = await import('./closeRecapService');
           succeeded = await notifyUsClose(day, token, controller.signal);
-        } else if (!close) {
+        } else if (kind === 'news' && requestedAt && Number.isFinite(requestedAt)) {
+          const { continueNews } = await import('./signalRefresh');
+          succeeded = await continueNews(requestedAt, controller.signal) === 'updated';
+        } else if (kind === 'morning') {
           const { runBackgroundRefresh } = await import('./signalRefresh');
           succeeded = !controller.signal.aborted && (await runBackgroundRefresh(controller.signal)) === 'updated';
         }
@@ -28,6 +31,7 @@ if (Platform.OS === 'android') {
       native.finishRun(token, succeeded);
     }
   };
-  AppRegistry.registerHeadlessTask('signal.daily-refresh', () => task(false));
-  AppRegistry.registerHeadlessTask('signal.market-close', () => task(true));
+  AppRegistry.registerHeadlessTask('signal.daily-refresh', () => task('morning'));
+  AppRegistry.registerHeadlessTask('signal.market-close', () => task('close'));
+  AppRegistry.registerHeadlessTask('signal.continue-news', () => task('news'));
 }

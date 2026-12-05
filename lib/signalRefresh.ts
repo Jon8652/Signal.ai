@@ -5,11 +5,12 @@ import { broaderNewsPreview } from './companyNews';
 
 type Input = { items: Instrument[]; settings: Settings; keys: Keys };
 type Observer = {
+  onNewsNeeded?: (started: number) => void;
   onPhase?: (phase: string) => void;
   onSnapshot?: (snapshot: Snapshot) => void;
   onSaved?: (part: 'quotes' | 'sources' | 'brief') => void;
 };
-type RefreshKind = 'background' | 'open' | 'manual';
+type RefreshKind = 'background' | 'continuation' | 'open' | 'manual';
 type BackgroundResult = 'updated' | 'skipped' | 'failed';
 
 function newsScope({ items, settings, keys }: Input) {
@@ -56,16 +57,21 @@ async function refreshData(input: Input, kind: RefreshKind, signal: AbortSignal,
   finally { startIssuers(); }
 }
 
-async function refreshMarketData(input: Input, kind: RefreshKind, signal: AbortSignal, observer: Observer, expedite?: AbortSignal) {
+async function refreshMarketData(input: Input, kind: RefreshKind, signal: AbortSignal, observer: Observer, expedite?: AbortSignal, requestedAt?: number) {
   const { items, settings, keys } = input;
   const started = Date.now();
   let snapshot = await store.loadSnapshot(settings.newsMode);
   const previous = snapshot.history.find(b => (b.newsMode ?? 'strict') === settings.newsMode);
   const scope = newsScope(input);
   const completed = snapshot.completedBrief;
-  const reuse = kind === 'open' && !previous?.savedPreview && completed?.scope === scope &&
-    previous?.checked === completed.checked && previous.day === localDay(started) &&
+  const matches = completed?.scope === scope && previous?.checked === completed.checked && !previous.partial && !previous.savedPreview;
+  // A delayed Android job can wake after the activity or the morning job already
+  // fulfilled this particular request. Its age now is irrelevant to that request.
+  if (requestedAt !== undefined && matches && completed.checked >= requestedAt) return true;
+  const reuse = kind === 'open' && matches && previous.day === localDay(started) &&
     started >= completed.checked && started - completed.checked < 15 * 60000;
+  checkActive(signal);
+  if (!reuse) observer.onNewsNeeded?.(started);
   let seed = previous;
   if (!reuse && settings.newsMode !== 'strict') {
     const sinceDay = localDay(Math.max(started - 48 * 3600000, previous?.checked ?? 0));
@@ -76,7 +82,6 @@ async function refreshMarketData(input: Input, kind: RefreshKind, signal: AbortS
   checkActive(signal);
   observer.onSnapshot?.(snapshot);
   if (kind === 'open') await waitForIdle(signal, expedite);
-  observer.onPhase?.('Refreshing quotes');
 
   // A quote result and a news checkpoint can arrive together. Each change is merged
   // before queuing its immutable snapshot, so a slow write cannot roll back the other.
@@ -112,43 +117,58 @@ async function refreshMarketData(input: Input, kind: RefreshKind, signal: AbortS
   }
   async function refreshNews() {
     if (kind === 'open') await waitForIdle(signal, expedite);
-    if (reuse && !expedite?.aborted) return;
+    if (reuse && !expedite?.aborted) return true;
     checkActive(signal);
+    if (reuse) observer.onNewsNeeded?.(started);
     observer.onPhase?.('Checking news');
     async function publish(brief: Brief, complete: boolean) {
       checkActive(signal);
       const coverage = Object.values(brief.coverage);
       if (!coverage.some(v => v !== 'Lookup unavailable')) {
         if (complete) throw Error('News sources are unavailable. Showing the last saved brief.');
-        return;
+        return false;
       }
       snapshot = { ...snapshot, history: saveBriefInHistory(snapshot.history, brief) };
-      const finished = complete && coverage.every(value => value !== 'Lookup unavailable');
+      const finished = complete && !brief.partial && coverage.every(value => value !== 'Lookup unavailable');
       if (finished) {
-        snapshot.completedBrief = { scope, checked: brief.checked, origin: kind === 'background' ? 'background' : 'foreground' };
+        snapshot.completedBrief = { scope, checked: brief.checked, origin: kind === 'background' || kind === 'continuation' ? 'background' : 'foreground' };
       } else {
         delete snapshot.completedBrief;
       }
       await persist();
       observer.onSaved?.(finished ? 'brief' : 'sources');
       if (!signal.aborted) observer.onSnapshot?.(snapshot);
+      return finished;
     }
     const [{ getBrief }, { briefListings }] = await Promise.all([import('./news'), import('./portfolio')]);
     checkActive(signal);
     const brief = await getBrief(briefListings(items, snapshot.quotes), settings, keys.qwen, seed,
-      early => publish(early, false), signal, kind === 'open' && !expedite?.aborted);
-    await publish(brief, true);
+      async early => { await publish(early, false); }, signal, kind === 'open' && !expedite?.aborted,
+      kind === 'background' ? undefined : { requestedAt: requestedAt ?? started, scope });
+    return publish(brief, true);
   }
-  const results = await Promise.allSettled([refreshQuotes(), refreshNews()]);
-  for (const result of results) if (result.status === 'rejected') throw result.reason;
+  try {
+    if (kind === 'continuation') return await refreshNews();
+    observer.onPhase?.('Refreshing quotes');
+    const [quotes, news] = await Promise.allSettled([refreshQuotes(), refreshNews()]);
+    if (quotes.status === 'rejected') throw quotes.reason;
+    if (news.status === 'rejected') throw news.reason;
+    return news.value;
+  } finally { await writes; }
 }
 
 // Headless JS and the activity share the Application's ReactHost. Wait for any
 // outstanding background disk write before the foreground reads and takes over.
 let foreground = 0;
 let foregroundTail: Promise<void> = Promise.resolve();
-let background: { stop: () => void; done: Promise<BackgroundResult> } | undefined;
+let background: { kind: 'morning' | 'continuation'; stop: () => void; done: Promise<BackgroundResult> } | undefined;
 const openPriorities = new WeakMap<AbortSignal, AbortController>();
+const recoveryListeners = new Set<() => void>();
+
+export function listenForRecoveredNews(listener: () => void) {
+  recoveryListeners.add(listener);
+  return () => { recoveryListeners.delete(listener); };
+}
 
 export function expediteForegroundRefresh(signal: AbortSignal) {
   const priority = openPriorities.get(signal);
@@ -163,7 +183,7 @@ export function refreshForeground(input: Input, manual: boolean, signal: AbortSi
   automaticIssuers?.abort();
   foreground++;
   const job = background;
-  job?.stop();
+  if (manual || job?.kind === 'morning') job?.stop();
   const done = foregroundTail.then(async () => {
     if (job) await job.done;
     checkActive(signal);
@@ -179,7 +199,7 @@ export function refreshForeground(input: Input, manual: boolean, signal: AbortSi
 
 export function runBackgroundRefresh(parent?: AbortSignal): Promise<BackgroundResult> {
   if (parent?.aborted || foreground > 0) return Promise.resolve('skipped');
-  if (background) return background.done;
+  if (background) return background.kind === 'morning' ? background.done : Promise.resolve('skipped');
   automaticIssuers?.abort();
   const job = withDeadline(330000, parent);
   let preempted = false;
@@ -215,6 +235,37 @@ export function runBackgroundRefresh(parent?: AbortSignal): Promise<BackgroundRe
     job.dispose();
     background = undefined;
   });
-  background = { done, stop: () => { preempted = true; job.abort(); } };
+  background = { kind: 'morning', done, stop: () => { preempted = true; job.abort(); } };
+  return done;
+}
+
+export async function continueNews(requestedAt: number, parent: AbortSignal): Promise<BackgroundResult> {
+  // A headless task keeps the shared RN runtime ticking after the activity pauses.
+  // Join the in-flight pass before inspecting its durable completion marker. If the
+  // process died the new runtime has no owner, and starts from the last saved brief.
+  while (!parent.aborted && (foreground || background)) {
+    const owner = foreground ? foregroundTail : background!.done;
+    await new Promise<void>(resolve => {
+      const finish = () => { parent.removeEventListener('abort', finish); resolve(); };
+      parent.addEventListener('abort', finish);
+      void owner.then(finish, finish);
+    });
+  }
+  if (parent.aborted) return 'skipped';
+  const job = withDeadline(510000, parent);
+  async function recover(): Promise<BackgroundResult> {
+    const settings = await store.loadSettings();
+    const [items, keys] = await Promise.all([store.loadInstruments(), store.readKeys(settings)]);
+    checkActive(job.signal);
+    const complete = await refreshMarketData({ items, settings, keys }, 'continuation', job.signal, {
+      onSaved: () => { for (const listener of recoveryListeners) listener(); },
+    }, undefined, requestedAt);
+    return complete ? 'updated' : 'failed';
+  }
+  const done = recover().catch((): BackgroundResult => 'failed').finally(() => {
+    job.dispose();
+    background = undefined;
+  });
+  background = { kind: 'continuation', done, stop: job.abort };
   return done;
 }

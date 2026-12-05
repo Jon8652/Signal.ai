@@ -45,6 +45,8 @@ Positions, cost bases and preferences stay on your phone, along with quotes and 
 
 **Daily background refresh** defaults to 7:00 am local time. In **Settings → Daily background refresh**, tap a time to change it or **Add refresh time** for another daily check. Tap **Save settings** to apply. One catch-up refresh covers multiple missed times. Open Signal.ai once after installing or updating to register the schedule. If the phone is off or offline, missed work stays eligible when Android can run it on Wi-Fi or mobile data with sufficient battery. Settings shows the next eligible run, last Android attempt and last successful refresh. Opening the app also checks for news, and verified headlines can appear while quotes and the rest of the brief are still loading. Background runs use no Alpha Vantage calls. [Android background scheduling](https://developer.android.com/develop/background-work/background-tasks/persistent/getting-started/define-work)
 
+**Switching apps during a news refresh.** You can leave Signal.ai while the brief is loading, even with the morning schedule off. Android keeps a one-time job for the pending update. If the process stops or the connection drops, the job can resume from saved headlines when connected. Temporary provider failures get up to three retries. Android’s battery and background restrictions can delay the work.
+
 ## Build from source
 
 <details>

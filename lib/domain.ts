@@ -43,6 +43,7 @@ export type Story = {
   symbol: string;
 };
 export type Brief = {
+  pendingSearch?: { requestedAt: number; scope: string; searched: string[] };
   savedPreview?: boolean;
   partial?: boolean;
   newsMode?: NewsMode;

@@ -16,6 +16,38 @@ const hooks = registerHooks({ resolve(spec, context, next) {
 test.after(() => hooks.deregister());
 const { getBrief } = await import('../lib/news.ts');
 
+test('an interrupted Qwen sweep keeps completed ticker batches and retries only missing searches for the same request', async t => {
+  const settings = {...defaultSettings,model:'fixture',newsMode:'normal'};
+  const stocks = examples.slice(0,4), request = {requestedAt:Date.now(),scope:'fixture'};
+  t.mock.method(globalThis,'fetch',async()=>({ok:true,text:async()=>'<rss><channel><title>Fixture</title></channel></rss>'}));
+  const calls = [];
+  let failing = true;
+  globalThis.newsTestQwen = async (_settings, _key, prompt, tool) => {
+    assert.equal(tool,'articles');
+    const symbols=JSON.parse(prompt.split('; listings: ')[1]).map(q=>q.symbol);
+    calls.push(symbols);
+    if(failing && symbols.includes(stocks[3].symbol)) throw Error('temporary search outage');
+    return {articles:[]};
+  };
+  t.after(()=>{delete globalThis.newsTestQwen;});
+  const checkpoints=[];
+  const run=(previous,state)=>getBrief(stocks,settings,'key',previous,async b=>{checkpoints.push(b);},
+    new AbortController().signal,false,state);
+  const partial=await run(undefined,request);
+  const first=['Market',stocks[0].symbol,stocks[1].symbol], missing=stocks.slice(2).map(s=>s.symbol);
+  assert.equal(partial.partial,true);
+  assert.deepEqual(partial.pendingSearch.searched,first);
+  assert.ok(checkpoints.some(b=>b.pendingSearch?.searched.length===3),'the batch survives even if Android kills JS before the final save');
+  calls.length=0; failing=false;
+  const complete=await run(partial,request);
+  assert.deepEqual(calls,[missing]);
+  assert.equal(complete.pendingSearch,undefined);
+  assert.equal(complete.partial,undefined);
+  calls.length=0;
+  await run(partial,{...request,scope:'changed preferences'});
+  assert.deepEqual(calls,[first,missing]);
+});
+
 test('a fast verified publisher is displayed before the slow feed finishes, without a Qwen key', { timeout: 3500 }, async t => {
   const gate = Promise.withResolvers(), first = Promise.withResolvers();
   const address = 'https://www.bbc.com/news/articles/marketmorning';

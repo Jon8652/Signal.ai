@@ -1,9 +1,18 @@
 package app.signal.refresh
 
 import android.content.Context
+import android.os.Build
 import android.util.Log
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
+import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import com.facebook.react.ReactApplication
 import com.facebook.react.ReactInstanceEventListener
 import com.facebook.react.bridge.Arguments
@@ -12,6 +21,7 @@ import com.facebook.react.jstasks.HeadlessJsTaskConfig
 import com.facebook.react.jstasks.HeadlessJsTaskContext
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +34,8 @@ class DailyRefreshWorker(context: Context, params: WorkerParameters) : Coroutine
     val day = inputData.getString("day")
     val morning = inputData.getString("morningDay")
     val generation = inputData.getLong("generation", 0)
+    val newsRequestedAt = inputData.getLong("newsRequestedAt", 0)
+    val timeLimit = if (newsRequestedAt > 0) 9L * 60 * 1000 else TIME_LIMIT_MS
     if (morning != null) {
       when (withContext(Dispatchers.IO) { MorningRefresh.begin(applicationContext, morning, generation) }) {
         MorningStart.SKIP -> return Result.success()
@@ -42,7 +54,7 @@ class DailyRefreshWorker(context: Context, params: WorkerParameters) : Coroutine
     active[token] = finished
     var react: ReactContext? = null
     val succeeded = try {
-      withTimeoutOrNull(TIME_LIMIT_MS) {
+      withTimeoutOrNull(timeLimit) {
         withContext(Dispatchers.Main.immediate) {
           // Share the UI's runtime, even if the user opens Signal during a cold background start.
           val context = getReactContext()
@@ -50,9 +62,15 @@ class DailyRefreshWorker(context: Context, params: WorkerParameters) : Coroutine
           val data = Arguments.createMap().apply {
             putString("token", token)
             if (day != null) putString("day", day)
+            if (newsRequestedAt > 0) putDouble("requestedAt", newsRequestedAt.toDouble())
+          }
+          val task = when {
+            newsRequestedAt > 0 -> NEWS_TASK
+            day != null -> CloseNotification.TASK
+            else -> "signal.daily-refresh"
           }
           HeadlessJsTaskContext.getInstance(context).startTask(
-            HeadlessJsTaskConfig(if (day != null) CloseNotification.TASK else "signal.daily-refresh", data, TIME_LIMIT_MS, true)
+            HeadlessJsTaskConfig(task, data, timeLimit, true)
           )
         }
         finished.await()
@@ -74,6 +92,11 @@ class DailyRefreshWorker(context: Context, params: WorkerParameters) : Coroutine
       if (!succeeded) return Result.retry()
       withContext(Dispatchers.IO) { MorningRefresh.complete(applicationContext, morning, generation) }
       return Result.success()
+    }
+    if (newsRequestedAt > 0) return when {
+      succeeded -> Result.success()
+      runAttemptCount < 3 -> Result.retry()
+      else -> Result.failure()
     }
     return if (succeeded || runAttemptCount >= (if (day == null) 1 else 3)) Result.success() else Result.retry()
   }
@@ -98,6 +121,16 @@ class DailyRefreshWorker(context: Context, params: WorkerParameters) : Coroutine
   }
 
   companion object {
+    private const val NEWS_TASK = "signal.continue-news"
+    fun enqueueNews(ctx: Context, requestedAt: Long) {
+      val request = OneTimeWorkRequestBuilder<DailyRefreshWorker>()
+        .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+        .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
+        .setInputData(workDataOf("newsRequestedAt" to requestedAt)).addTag(NEWS_TASK)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+        request.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+      WorkManager.getInstance(ctx).enqueueUniqueWork(NEWS_TASK, ExistingWorkPolicy.REPLACE, request.build()).result.get()
+    }
     private const val TIME_LIMIT_MS = 6L * 60 * 1000
     private val active = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
 
