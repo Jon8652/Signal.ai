@@ -30,7 +30,7 @@ test('notification and chat share the saved session, including after the next tr
     if (spec === './dailySchedule') return code('export const dailyRefreshModule=globalThis.closeFixtures.native');
     if (spec === './http') return code('export const request=globalThis.closeFixtures.request, checkActive=()=>{}, withDeadline=()=>({dispose(){}})');
     if (spec === './marketData') return code('export const fetchListings=async()=>[]');
-    if (spec === './news') return code('export const getBrief=async()=>({stories:[]})');
+    if (spec === './news') return code('export const getBrief=async()=>({stories:[]}), getChatNews=(...args)=>globalThis.closeFixtures.news(...args)');
     if (spec === './storage') return code('export const {loadInstruments,loadSettings,loadSnapshot}=globalThis.closeFixtures.input');
     if (spec === './aiClient') return code('export const streamChat=()=>{throw Error("no model")}');
     if (spec.startsWith('./')) return next(spec + '.ts', ctx);
@@ -48,6 +48,31 @@ test('notification and chat share the saved session, including after the next tr
     assert.match(turn.answer, /2026-11-27/);
     assert.match(turn.answer, /S&P 500 \+3.00%/);
     assert.equal(turn.sources.length, 3);
+    // Reopen the archived notification while it is still the latest close.
+    // Company headlines alone shouldn't suppress a search for market drivers.
+    session = { day, previous: '2026-11-25', closeAt };
+    const messages = [], queries = [];
+    const story = { symbol:'Market', publisher:'Reuters', title:'Wall Street ends higher on jobs data',
+      summary:'Payrolls helped lift shares.', published:closeAt+60000, url:'https://www.reuters.com/us-wrap' };
+    fixtures.news = async (query, cfg, key, _, progress) => {
+      queries.push([query.session.day, cfg.searchApi, key]);
+      progress('Searching the web for US market drivers…');
+      return { stories:[story, {...story,url:story.url+'?utm_source=again'},
+        {...story,title:'US stocks advance as chip shares climb',url:story.url+'/chips'},
+        {...story,title:'Wall Street next session',published:closeAt+86400000,url:story.url+'/tomorrow'}] };
+    };
+    const run=()=>usCloseTurn('Summarize the US trading day',undefined,[],
+      {...settings,model:'sample',searchApi:'responses'}, {history:[],quotes:{}},'fixture',signal,()=>{},m=>messages.push(m));
+    const updated = await run();
+    assert.deepEqual(queries,[[day,'responses','fixture']]);
+    assert.equal(requestCount,firstCount);
+    assert.equal(updated.sources.length,5);
+    assert.match(updated.answer,/Wall Street ends higher/);
+    assert.doesNotMatch(updated.answer,/next session/);
+    assert.match(messages.join(' '),/Checking saved.*Searching the web.*Writing/);
+    assert.deepEqual((await run()).sources,updated.sources);
+    assert.equal(queries.length,1);
+    assert.equal(requestCount,firstCount);
     enabled = false; posted = undefined;
     assert.equal(await notifyUsClose(session.day, 'disabled', signal), true);
     assert.equal(posted, undefined);

@@ -1,7 +1,8 @@
 import { priceText, labelTime, type Story, type Instrument, type Listing, type Quote, type Brief, type NewsMode } from './domain.ts';
 import { portfolioSummary, changeText } from './portfolio.ts';
 import { weightText } from './treemap.ts';
-import { publisherUrl, recentArticle, type ArticleDetail } from './openNews.ts';
+import { publisherUrl, type ArticleDetail } from './openNews.ts';
+import { chatCoverage, newsTopic, type NewsQuery } from './chatCoverage.ts';
 import { companyIdentity } from './companyNews.ts';
 import { createGroundedReader, readGroundedStream, uncheckedFigure } from './groundedStream.ts';
 import { visibleExtended } from './extendedQuotes.ts';
@@ -24,7 +25,7 @@ export type ChatServices = {
   quotes: (items: Instrument[]) => Promise<Record<string, ChatQuote>>;
   industries?: (items: Instrument[]) => Promise<Industries>;
   activity?: () => Promise<PositionActivity[]>;
-  news: (items: Listing[]) => Promise<Brief>;
+  news: (query: NewsQuery) => Promise<Pick<Brief, 'stories'>>;
   article: (url: string) => Promise<ArticleDetail | null>;
   alternatives?: (story: Story) => Promise<ArticleDetail[]>;
   performance?: (item: Instrument) => Promise<ChatFact[]>;
@@ -265,7 +266,8 @@ export async function answerQuestion(request: ChatRequest, history: ChatTurn[], 
   if (plan.mode === 'portfolio' && !items.some((i) => i.position)) return reply('Add a holding in Portfolio so I can calculate your exposure and daily contributions.');
   if ((plan.mode === 'company' || plan.mode === 'quote') && !plan.symbols.length) return reply('Which company or ticker would you like me to look up?');
 
-  progress('Checking sources…');
+  if (plan.mode !== 'learn') progress(plan.mode === 'portfolio' ? 'Checking prices and portfolio weights…' :
+    plan.mode === 'article' ? 'Checking the original article…' : 'Checking market data…');
   const symbols = new Set(plan.symbols);
   if (plan.mode === 'portfolio') items.filter((i) => i.position).forEach((i) => symbols.add(i.symbol));
   if (plan.article && plan.article.symbol !== 'Market') symbols.add(plan.article.symbol);
@@ -343,20 +345,25 @@ export async function answerQuestion(request: ChatRequest, history: ChatTurn[], 
       notice += other.length ? ' — here’s coverage from other outlets.' : '. No matching open coverage was found. Headline and publisher preview only.';
     }
   } else if (plan.mode === 'market' || plan.mode === 'company' || plan.mode === 'portfolio') {
-    const fresh = brief && Date.now() - brief.checked < 15 * 60_000;
-    const relevant = (s: Story) => recentArticle(s.published, Date.now(), services.newsMode) &&
-      (plan.mode === 'market' ? s.symbol === 'Market' : symbols.has(s.symbol));
-    let stories = (brief?.stories || []).filter(relevant);
-    const refreshNews = plan.mode !== 'portfolio' || /\b(?:news|headlines?|reporting|why|drove|driving|catalysts?)\b/i.test(question);
-    if ((!fresh || !stories.length) && refreshNews) {
-      const latest = await services.news(plan.mode === 'market' ? [] : focus).catch(() => null);
-      if (latest) {
-        const refreshed = latest.stories.filter(relevant);
-        const seen = new Set(refreshed.map(s => s.url));
-        stories = [...refreshed, ...stories.filter(s => !seen.has(s.url))];
-      }
+    progress('Checking saved coverage…');
+    const mode = services.newsMode ?? 'strict';
+    const topic = newsTopic(question);
+    const listings = plan.mode === 'market' ? [] : plan.mode === 'portfolio' && plan.symbols.length
+      ? focus.filter(item => plan.symbols.includes(item.symbol)) : [...focus];
+    // A failed quote lookup for an untracked ticker need not suppress issuer
+    // news. This identity is only for discovery, never for pricing.
+    if (plan.mode === 'company') for (const symbol of missing) {
+      if (!listings.some(item => item.symbol === symbol)) listings.push({ symbol, name: symbol, exchange: '', currency: '' });
     }
-    if (services.newsMode && services.newsMode !== 'strict') stories.sort((a, b) => b.published - a.published);
+    const query: NewsQuery = { kind: plan.mode, listings, topic };
+    const local = chatCoverage(query, brief?.stories || [], mode);
+    let stories = local.stories;
+    const needsNews = plan.mode !== 'portfolio' || topic ||
+      /\b(?:analy[sz]e|analysis|review|news|headlines?|reporting|why|happened|drove|driving|drivers?|catalysts?)\b/i.test(question);
+    if (local.gap && needsNews) {
+      const latest = await services.news(local.gap).catch(() => null);
+      if (latest) stories = chatCoverage(query, [...latest.stories, ...stories], mode).stories;
+    }
     const reports = stories.slice(0, 8).map((s) => newsEvidence(s));
     evidence.push(...reports);
     if (request.stock && reports.length) required.push(reports[0]);

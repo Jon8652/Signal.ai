@@ -32,7 +32,7 @@ const ChatRow = memo(function ChatRow({ turn, minHeight, onAnswerTop, onSources,
         <SourcesButton sources={turn.sources} onPress={() => onSources(turn.id)} />
       </View>}
       {phase !== undefined && <View style={[s.row, { paddingVertical: 8 }]}><ActivityIndicator size="small" color={color.green} />
-        <Text accessibilityLiveRegion="polite" style={s.small}>{phase}</Text></View>}
+        <Text accessibilityLiveRegion="polite" style={[s.small, { flexShrink: 1 }]}>{phase}</Text></View>}
     </View>
   </>;
 });

@@ -24,6 +24,8 @@ Open the download on your phone and tap **Install**. If Signal or Signal.ai is a
 
 If web search needs a different model, enter its ID in **Search model**. It uses the same base URL and key. Tap **Test web search** to check for a recent article, publisher and date. Search availability depends on the model and account. [OpenAI web search](https://developers.openai.com/api/docs/guides/tools-web-search) · [DashScope web search](https://www.alibabacloud.com/help/en/model-studio/web-search)
 
+**Summarize the US trading day** checks the latest completed session, including saved market-close reports. If the app has too little reporting from that session, it checks publisher feeds and, when enabled, searches the web for market drivers. Chat also checks for gaps in company, market and portfolio news before searching. Progress messages show which sources it is checking. Market prices still come from verified quote data.
+
 ## 📊 Portfolio and daily brief
 
 - **Catch up on your last visit.** At the top of the brief, **Since you last checked** shows which comparable holding moved your portfolio value the most and highlights one relevant unread story. Opening a story or asking Chat about it marks it read. It stays in the regular news list.

@@ -14,7 +14,7 @@ const hooks = registerHooks({ resolve(name, ctx, next) {
   return next(name,ctx);
 }});
 const { complete, streamChat, searchProvider } = await import('../lib/aiClient.ts');
-const { getBrief } = await import('../lib/news.ts');
+const { getBrief, getChatNews } = await import('../lib/news.ts');
 hooks.deregister();
 
 const key = 'test-bearer';
@@ -132,6 +132,77 @@ test('an unsupported tool finishes a feed-only brief and a stock answer can use 
   assert.match(result.answer,/Nvidia unveiled new chips/);
   await assert.rejects(searchProvider(cfg,key,'test','urls',undefined,true),SearchUnavailable);
   assert.equal(attempts,2);
+});
+
+test('chat searches with either API, reads the cited pages, and rejects wrong dates and unrelated issuers', async t => {
+  const now=Date.parse('2026-12-14T21:15:00Z');
+  t.mock.method(Date,'now',()=>now);
+  const session={day:'2026-12-14',closeAt:now-900000,previous:'2026-12-11'};
+  const bbc='https://www.bbc.com/news/articles/';
+  const pages=new Map([
+    ['wrap','Wall Street closes higher on strong jobs data'],
+    ['old','Wall Street drops on inflation fears'],
+    ['chips','Nvidia earnings rise with data center demand'],
+    ['other','Oil prices slip ahead of talks'],
+  ]);
+  const requests=[];
+  t.mock.method(globalThis,'fetch',async (url,init)=>{
+    if (url.startsWith(config.base)) {
+      const body=JSON.parse(init.body);
+      requests.push(body);
+      const urls=[...pages.keys()].map(slug=>bbc+slug);
+      if (url.endsWith('/responses')) return Response.json({status:'completed',output:[
+        {type:'web_search_call',status:'completed',action:{type:'search',sources:urls.map(url=>({url}))}},
+        output('{"urls":[]}'),
+      ]});
+      return chat('{"urls":[]}',urls.map(url=>({type:'url_citation',url_citation:{url}})));
+    }
+    if (url.startsWith(bbc)) {
+      const slug=url.slice(bbc.length),title=pages.get(slug);
+      const time=new Date(now-(slug==='old'?86400000:60000)).toISOString();
+      return {ok:true,url,headers:new Headers({'content-type':'text/html'}),text:async()=>
+        '<html lang="en"><meta property="og:title" content="'+title+'"><meta property="article:published_time" content="'+time+
+        '"><article><p>'+(title+' as traders assessed company results and the economy. ').repeat(5)+'</p></article></html>'};
+    }
+    return new Response('<rss><channel><title>Empty</title></channel></rss>');
+  });
+  const phases=[];
+  const run=(query,searchApi)=>getChatNews(query,{...config,searchApi,searchModel:'with-citations'},key,new AbortController().signal,s=>phases.push(s));
+  const recap=await run({kind:'close',listings:[],session,movers:['AVGO']},'responses');
+  assert.deepEqual(recap.stories.map(s=>s.url),[bbc+'wrap']);
+  assert.match(requests[0].input,/2026-12-14.*AVGO/);
+  const listing={symbol:'NVDA',name:'Nvidia',exchange:'NASDAQ',currency:'USD',position:{shares:'888.88',average:'987.01'}};
+  const company=await run({kind:'company',listings:[listing],topic:'earnings'},'chat');
+  assert.deepEqual(company.stories.map(s=>s.url),[bbc+'chips']);
+  assert.equal(company.stories[0].symbol,'NVDA');
+  assert.equal(requests.length,2);
+  assert.deepEqual(requests[1].web_search_options,{});
+  assert.match(requests[1].messages[1].content,/NVDA.*earnings/);
+  assert.doesNotMatch(JSON.stringify(requests),/888\.88|987\.01/);
+  assert.match(phases.join(' '),/Searching the web.*Checking article dates/);
+});
+
+test('provider outage or search off keeps feed reporting available without duplicate tool requests', async t => {
+  let attempts=0;
+  const story='https://www.bbc.com/news/articles/marketmorning', title='Wall Street stocks climb on trade news';
+  const at=new Date(Date.now()-60000);
+  t.mock.method(globalThis,'fetch',async url=>{
+    if(url.startsWith(config.base)) { attempts++; return new Response('busy',{status:503}); }
+    if(url===story) return {ok:true,url,headers:new Headers({'content-type':'text/html'}),text:async()=>
+      '<meta property="og:title" content="'+title+'"><meta property="article:published_time" content="'+
+      at.toISOString()+'"><article><p>'+'Stocks gained after companies reported rising earnings. '.repeat(5)+'</p></article>'};
+    const item=url==='https://feeds.bbci.co.uk/news/business/rss.xml'
+      ? '<item><title>'+title+'</title><link>'+story+'</link><pubDate>'+at.toUTCString()+'</pubDate></item>' : '';
+    return new Response('<rss><channel>'+item+'</channel></rss>');
+  });
+  for (const searchApi of ['off','responses']) {
+    const messages=[];
+    const result=await getChatNews({kind:'market',listings:[]},{...config,searchApi,searchModel:'web-only'},key,
+      new AbortController().signal,s=>messages.push(s));
+    assert.equal(result.stories[0].url,story);
+    assert.equal(attempts,searchApi==='off'?0:1);
+    assert.ok(messages.some(s=>s.includes('publisher feeds')));
+  }
 });
 
 test('old settings and backups keep DashScope defaults, independent API selections round-trip without keys', () => {

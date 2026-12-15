@@ -38,8 +38,8 @@ test('portfolio synthesis fetches quotes first, cites calculated amounts locally
   const { items, services, trace } = setup(null, { paragraphs: [{ text: 'Your largest positions drive most of the exposure.', refs: [0, 1] }] });
   items[0].position = { shares: '1.23456789', average: '789.123456' };
   const result = await answerQuestion({ question: 'Analyze my portfolio', mode: 'portfolio' }, [], items, undefined, services);
-  assert.deepEqual(trace.map((x) => x[0]), ['quotes', 'ask']);
-  assert.ok(!trace[1][1].includes('789.123456') && !trace[1][1].includes('1.23456789'));
+  assert.deepEqual(trace.map((x) => x[0]), ['quotes', 'news', 'ask']);
+  assert.ok(!trace.at(-1)[1].includes('789.123456') && !trace.at(-1)[1].includes('1.23456789'));
   assert.match(result.answer, /drive most/);
   assert.match(result.facts[0].detail, /\$/);
   assert.ok(result.facts.some((f) => f.label === 'Largest positions'));
@@ -67,16 +67,16 @@ test('XIACY and BYDDY retain the portfolio’s verified prices after an unsucces
       return { BYDDY: { ...saved.BYDDY, extended: { checked: now } } };
     });
     const reply = await answerQuestion({ mode: 'portfolio', question: 'Analyze my portfolio' }, [], items, undefined, services);
-    assert.deepEqual(trace.map((r) => r[0]), ['live','ask']);
+    assert.deepEqual(trace.map((r) => r[0]), ['live','news','ask']);
     assert.equal(reply.facts[0].detail, '$60.00');
     assert.equal(reply.facts.at(-1).label, 'Pricing note');
     assert.match(reply.facts.at(-1).detail, /saved prices dating to/);
-    const input = JSON.parse(trace[1][1].split('\n').at(-1));
+    const input = JSON.parse(trace.at(-1)[1].split('\n').at(-1));
     assert.ok(input.evidence.some((e) => e.label === 'XIACY · position'));
     assert.ok(input.evidence.some((e) => e.label === 'BYDDY · position'));
     assert.ok(!input.evidence.some((e) => /saved (?:daily close|last reported trade)|overnight/i.test(e.label)));
     assert.ok(['XIACY','BYDDY'].every((symbol) => reply.sources.some((s) => s.url === saved[symbol].url && s.at === yesterday)));
-    assert.ok(!trace[1][1].includes('No verified quote on this lookup'));
+    assert.ok(!trace.at(-1)[1].includes('No verified quote on this lookup'));
   }
   const rejected = await lookupChatQuotes(items, () => ({ XIACY: { ...saved.XIACY, currency: 'HKD' },
     BYDDY: { ...saved.BYDDY, symbol: '1211.HK' } }), async () => ({}));
@@ -217,6 +217,27 @@ test('portfolio news questions refresh issuer reporting alongside positions', as
   await answerQuestion({ question: 'Which of my holdings made the news?' }, [], items, undefined, services);
   assert.ok(trace.some(([type]) => type === 'news'));
   assert.match(trace.at(-1)[1], /Chip demand lifts Nvidia earnings/);
+});
+
+test('ask for missing subjects and issuers only, even if the brief was just refreshed', async () => {
+  const now=Date.now();
+  const { items, services, trace } = setup({mode:'company',symbols:['NVDA','NIO']},{paragraphs:[]});
+  services.newsMode='normal';
+  const rows=[story,{...story,title:'Nvidia reports quarterly results',url:ft+'/two'},
+    {...story,title:'Nio opens a new factory',symbol:'NIO',url:ft+'/factory'},
+    {...story,title:'Nio delivers more cars',symbol:'NIO',url:ft+'/cars'}];
+  const hits=[];
+  services.news=async query => {hits.push(query); return {stories:[]};};
+  const ask=()=>answerQuestion({question:'Compare NVDA and NIO earnings'},[],items,
+    {newsMode:'normal',stories:rows,checked:now},services);
+  await ask();
+  assert.equal(hits.length,1);
+  assert.deepEqual(hits[0].listings.map(item=>item.symbol),['NIO']);
+  assert.equal(hits[0].topic,'earnings');
+  rows.push({...story,title:'Nio posts earnings',symbol:'NIO',url:ft+'/earnings',access:undefined,summary:'Earnings grew. '.repeat(10)});
+  await ask();
+  assert.equal(hits.length,1);
+  assert.match(trace.at(-1)[1],/Nio posts earnings/);
 });
 
 test('cached reporting in Normal and Flexible chat is newest-first within the past 48 hours', async () => {

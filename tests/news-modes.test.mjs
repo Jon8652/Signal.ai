@@ -264,4 +264,11 @@ test('blocked-story fallback searches in the chosen mode and excludes locked, un
     return { ...detail, story: { ...detail.story, published: now - hours * 3600000 } };
   } };
   assert.deepEqual((await alternativeCoverage(original, 'flexible', [], dated)).map((d) => d.story.url), [blog, specialist]);
+  let searches = 0;
+  const cached = [{ ...original, access:undefined, url:ap }];
+  const saved = await alternativeCoverage(original, 'normal', cached, {
+    ...sources, search:async()=>{ searches++; return []; },
+  });
+  assert.equal(saved[0].story.url,ap);
+  assert.equal(searches,0);
 });

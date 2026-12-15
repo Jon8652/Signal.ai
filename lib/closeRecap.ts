@@ -52,14 +52,17 @@ export function screenMove(rows: ScreenerRow[], up: boolean, session: CloseSessi
   }).sort((a, b) => up ? b.pct - a.pct : a.pct - b.pct)[0];
 }
 
-export function closeNews(stories: Story[], items: Instrument[], topics: string, session: CloseSession) {
+export const usMarketStory = (story: Story) =>
+  /\b(?:U\.?S\.?\s+(?:stocks?|equities|markets?|economy)|wall street|S&P|Nasdaq|Dow Jones|Dow Industrials|Federal Reserve|Fed|Treasur(?:y|ies))\b/i
+    .test(story.title + ' ' + (story.summary || ''));
+
+export function closeNews(stories: Story[], items: Pick<Instrument, 'symbol'>[], topics: string, session: CloseSession) {
   const tracked = new Set(items.map((s) => s.symbol));
   const terms = topics.toLowerCase().split(/[,;]+/).map((s) => s.trim()).filter(Boolean);
-  const market = /\b(?:U\.?S\.?\s+(?:stocks?|markets?|economy)|wall street|S&P|Nasdaq|Dow Jones|Federal Reserve|Fed|Treasur(?:y|ies))\b/i;
   const seen = new Set<string>();
-  return stories.map((s) => {
+  const eligible = stories.map((s) => {
     const text = s.title + ' ' + (s.summary || '');
-    const rank = Number(tracked.has(s.symbol)) * 2 + Number(market.test(text)) +
+    const rank = Number(tracked.has(s.symbol)) * 2 + Number(usMarketStory(s)) +
       Number(terms.some((term) => text.toLowerCase().includes(term)));
     return { s, rank };
   }).filter(({ s, rank }) => rank && easternDay(s.published) === session.day && s.published <= session.closeAt + 3600000)
@@ -67,7 +70,10 @@ export function closeNews(stories: Story[], items: Instrument[], topics: string,
       const key = pageKey(s.url), title = s.title.trim().toLowerCase();
       if (seen.has(key) || seen.has(title)) return false;
       seen.add(key); seen.add(title); return true;
-    }).slice(0, 5).map(({ s }) => s);
+    }).map(({ s }) => s);
+  // Keep broad closing coverage visible even with a long list of tracked movers.
+  const broad = eligible.filter(s => s.symbol === 'Market' && usMarketStory(s)).slice(0, 2);
+  return [...new Set([...broad, ...eligible])].slice(0, 5);
 }
 
 export function recapNotification(recap: CloseRecap, privateMode: boolean) {

@@ -4,13 +4,13 @@ import { complete, streamChat } from '../lib/aiClient';
 import { pageKey, type ChatSource } from '../lib/chatSources';
 import { markPageRead } from '../lib/personalBrief';
 import { fetchListings, getQuotes } from '../lib/marketData';
-import { findAlternativeCoverage, getBrief, readNewsArticle } from '../lib/news';
+import { findAlternativeCoverage, getChatNews, readNewsArticle } from '../lib/news';
+import { savedChatStories } from '../lib/chatCoverage';
 import { getStockPerformance } from '../lib/stockPerformance';
 import { chatLibrary, loadPortfolioIndustries, loadPositionActivity } from '../lib/storage';
 import type { SavedTurn } from '../lib/savedChats';
 import type { Instrument, Keys, Settings, Snapshot, Story } from '../lib/domain';
 import { dailyRefreshModule } from '../lib/dailySchedule';
-import { withDeadline } from '../lib/http';
 
 export function useMarketChat(items: Instrument[], snapshot: Snapshot, settings: Settings, keys: Keys, services?: ChatServices) {
   const [turns, setTurns] = useState<SavedTurn[]>([]);
@@ -101,6 +101,7 @@ export function useMarketChat(items: Instrument[], snapshot: Snapshot, settings:
     if (differentMode) clear();
     if (request.article) markPageRead(request.article);
     const ticket = ++generation.current;
+    const progress = (status: string) => { if (generation.current === ticket) setPhase(status); };
     const abort = new AbortController();
     controller.current = abort;
     active.current = true;
@@ -108,12 +109,13 @@ export function useMarketChat(items: Instrument[], snapshot: Snapshot, settings:
     if (request !== failed) { setDraft(''); attach(undefined); }
     try {
       let turn: ChatTurn;
+      const saved = { ...snapshot.history[0], newsMode: settings.newsMode, stories: savedChatStories(snapshot, settings.newsMode) };
       if (request.mode === 'market' && dailyRefreshModule && !services) {
         setPhase('Checking the US market close…');
         const { usCloseTurn } = await import('../lib/closeRecapService');
         turn = await usCloseTurn(request.question, request.closeDay, items, settings, snapshot, keys.qwen, abort.signal,
-          (text) => { if (generation.current === ticket) setPartial(text); });
-      } else turn = await answerQuestion(request, previous, items, snapshot.history[0], services ?? {
+          (text) => { if (generation.current === ticket) setPartial(text); }, progress);
+      } else turn = await answerQuestion(request, previous, items, saved, services ?? {
         newsMode: settings.newsMode,
         ask: (prompt) => complete(settings, keys.qwen, prompt, undefined, abort.signal),
         stream: (prompt, onDelta) => streamChat(settings, keys.qwen, prompt, onDelta, abort.signal),
@@ -122,21 +124,11 @@ export function useMarketChat(items: Instrument[], snapshot: Snapshot, settings:
           () => getQuotes(selected, portfolio.current.quotes, keys, settings, () => {}, abort.signal, 12000), abort.signal),
         industries: (holdings) => loadPortfolioIndustries(holdings, abort.signal),
         activity: loadPositionActivity,
-        news: async listings => {
-          // Don't hold a reply open for a slow provider search or ranking pass.
-          const job = withDeadline(20000, abort.signal);
-          let verified: Snapshot['history'][number] | undefined;
-          try {
-            return await getBrief(listings, settings, keys.qwen, undefined, async early => { verified = early; }, job.signal);
-          } catch (error) {
-            if (verified && !abort.signal.aborted) return verified;
-            throw error;
-          } finally { job.dispose(); }
-        },
+        news: query => getChatNews(query, settings, keys.qwen, abort.signal, progress),
         article: url => readNewsArticle(url, settings, keys.qwen, true, undefined, abort.signal),
-        alternatives: story => findAlternativeCoverage(story, settings, keys.qwen, snapshot.history[0]?.stories, abort.signal),
+        alternatives: story => findAlternativeCoverage(story, settings, keys.qwen, saved.stories, abort.signal, progress),
         performance: getStockPerformance,
-      }, (status) => { if (generation.current === ticket) setPhase(status); },
+      }, progress,
       (text, sources) => {
         if (generation.current !== ticket) return;
         setPartial(text);

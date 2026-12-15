@@ -10,8 +10,12 @@ import { fetchArticleDetail, feedsForMode, publisherOwnsFeed, publisherUrl, rece
 import { parseFeed, tickerNews, yahooHeadlines } from './newsDiscovery';
 import { englishArticle, searchSources } from './newsPolicy';
 import { alternativeCoverage } from './alternativeNews';
+import { chatCoverage, type NewsQuery, type Progress } from './chatCoverage';
+import { usMarketStory } from './closeRecap';
+import { pageKey } from './chatSources';
 
 const market = 'Market';
+const marketTerms = /\b(?:stocks?|shares?|markets?|equities|econom(?:y|ic)|inflation|rates|fed|gdp|bank(?:s|ing)?|trade|tariffs?|oil|earnings|bonds?|yields?|jobs|investors?|futures|index|indices|currenc(?:y|ies)|retail sales|central bank|unemployment|interest rates|wall street)\b/i;
 const readFeed = async (url: string, mode: NewsMode, signal?: AbortSignal) => {
   const xml = await request(url, { signal, headers: { Accept: 'application/rss+xml, application/xml' } }, 6500);
   return parseFeed(xml, Date.now(), url, mode, signal);
@@ -68,6 +72,7 @@ export async function getBrief(
   signal?: AbortSignal,
   automaticOpen = false,
   requestState?: Pick<NonNullable<Brief['pendingSearch']>, 'requestedAt' | 'scope'>,
+  feedsOnly = false,
 ): Promise<Brief> {
   const mode = settings.newsMode ?? 'normal';
   const stories: Story[] = [];
@@ -117,7 +122,6 @@ export async function getBrief(
     return pending;
   }
   const topics = settings.topics.toLowerCase().split(/[,;\s]+/).filter((term) => term.length >= 3);
-  const marketTerms = /\b(?:stocks?|shares?|markets?|equities|econom(?:y|ic)|inflation|rates|fed|gdp|bank(?:s|ing)?|trade|tariffs?|oil|earnings|bonds?|yields?|jobs|investors?|futures|index|indices|currenc(?:y|ies)|retail sales|central bank|unemployment|interest rates|wall street)\b/i;
   const priority = (text: string) => topics.some((term) => text.toLowerCase().includes(term)) ? 2 : Number(marketTerms.test(text));
   function forSection(story: Story | null, company: ReturnType<typeof companyIdentity> | undefined, symbol: string) {
     if (!story) return null;
@@ -236,7 +240,7 @@ export async function getBrief(
     if (early.stories.length) await onSourcesReady(early);
   }
   let ranking: unknown;
-  let searchEnabled = !!key && !!settings.model && searchRoute(settings) !== 'off';
+  let searchEnabled = !feedsOnly && !!key && !!settings.model && searchRoute(settings) !== 'off';
   if (searchEnabled) {
     const batches: (Listing | undefined)[][] = [];
     const batchSize = broad ? 3 : 8;
@@ -288,7 +292,7 @@ export async function getBrief(
   const searchIncomplete = !!(requestState && searchEnabled && groups.some(item => !searched.has(item?.symbol || market)));
   const collected = snapshot(undefined, searchIncomplete);
   checkActive(signal);
-  if (key && settings.model && collected.stories.length) {
+  if (!feedsOnly && key && settings.model && collected.stories.length) {
     // The only generated output consumed by the UI is a list of indices into fetched evidence.
     const candidates = collected.stories.map((s, id) => ({ id, symbol: s.symbol, title: s.title, publisher: s.publisher }));
     const ranked = await complete(
@@ -306,7 +310,85 @@ export async function getBrief(
   return reviewSavedBriefs([{ ...collected, stories: ordered, insights, curated }], listings, mode)[0];
 }
 
-export async function findAlternativeCoverage(story: Story, settings: Settings, key: string, cached: Story[] = [], signal?: AbortSignal): Promise<ArticleDetail[]> {
+// Only called for gaps in the saved coverage. One targeted search runs alongside
+// the feeds so a slow or unsupported tool can't block an otherwise useful reply.
+export async function getChatNews(query: NewsQuery, settings: Settings, key: string, signal: AbortSignal, progress: Progress) {
+  checkActive(signal);
+  const { kind, session, topic } = query;
+  const marketQuery = kind === 'market' || kind === 'close';
+  const listings = marketQuery ? [] : query.listings;
+  const firms = listings.map(item => ({ symbol: item.symbol, identity: companyIdentity(item) }));
+  const enabled = !!key && !!settings.model && searchRoute(settings) !== 'off';
+  const job = withDeadline(20000, signal);
+  const mode = settings.newsMode;
+  const feedSettings = { ...settings, topics: [session && 'US stock market, Wall Street', topic, settings.topics].filter(Boolean).join(', ') };
+  const web: Story[] = [];
+  let feed: Story[] = [];
+  function collected() {
+    return chatCoverage(query, [...web, ...feed], mode, settings.topics);
+  }
+  const stopIfCovered = () => { if (!collected().gap) job.abort(); };
+  async function search() {
+    if (!enabled) return;
+    progress(session ? 'Searching the web for US market drivers…' : marketQuery
+      ? 'Searching the web for market news…' : 'Searching the web for company news…');
+    const subject = session
+      ? 'Find US stock market closing reports and confirmed catalysts for ' + session.day +
+        ' (New York session). Prioritize index moves, economic releases and significant movers. ' +
+        'Only use reporting from that session. Movers to check: ' + (query.movers || []).join(', ')
+      : marketQuery ? 'Find recent market reporting and confirmed drivers of the trading session.'
+        : 'Find recent material news about these exact issuers, excluding namesakes: ' +
+          JSON.stringify(firms.map(({symbol, identity}) => ({symbol, name: identity.company, aliases: identity.aliases})));
+    const result = await searchProvider(settings, key,
+      subject + (session ? ' ' : ' Prioritize the last 24 hours. ') + (topic ? 'Focus on ' + topic + '. ' : '') +
+      searchSources[mode] + ' Return up to eight dated direct article links as {"urls":["https://..."]}. No prices or prose.',
+      'urls', job.signal);
+    checkActive(job.signal);
+    const urls: string[] = Array.isArray(result?.urls) ? result.urls : [];
+    const seen = new Set<string>();
+    const pages = urls.filter(url => {
+      if (typeof url !== 'string' || !publisherUrl(url, mode) || seen.has(pageKey(url))) return false;
+      seen.add(pageKey(url)); return true;
+    }).slice(0, 8);
+    if (pages.length) progress('Checking article dates and sources…');
+    await mapLimit(pages, 3, async url => {
+      checkActive(job.signal);
+      const detail = await readNewsArticle(url, settings, key, !!session, undefined, job.signal).catch(() => null);
+      if (!detail || job.signal.aborted) return;
+      const story = detail.story;
+      const text = story.title + ' ' + (story.summary || '');
+      if (marketQuery) {
+        if (!usMarketStory(story) && !marketTerms.test(text)) return;
+        web.push({ ...story, symbol: market });
+      } else {
+        const issuer = firms.find(f => f.identity.matches(story.title, story.summary));
+        if (!issuer) return;
+        web.push({ ...story, symbol: issuer.symbol });
+      }
+      stopIfCovered();
+    });
+  }
+  function usingFeeds() {
+    if (!job.signal.aborted) progress('Checking publisher feeds…');
+  }
+  if (!enabled) usingFeeds();
+  try {
+    await Promise.all([
+      search().catch(usingFeeds),
+      getBrief(listings, feedSettings, key, undefined, async early => {
+        feed = early.stories;
+        stopIfCovered();
+      }, job.signal, false, undefined, true).then(brief => {
+        feed = brief.stories;
+        stopIfCovered();
+      }).catch(() => {}),
+    ]);
+    checkActive(signal);
+    return { stories: collected().stories };
+  } finally { job.dispose(); }
+}
+
+export async function findAlternativeCoverage(story: Story, settings: Settings, key: string, cached: Story[] = [], signal?: AbortSignal, progress?: Progress): Promise<ArticleDetail[]> {
   const mode = settings.newsMode ?? 'normal';
   const original = publisherUrl(story.url, mode);
   if (!original) return [];
@@ -317,6 +399,7 @@ export async function findAlternativeCoverage(story: Story, settings: Settings, 
     JSON.stringify({ headline: story.title, description: story.summary, date: new Date(story.published).toISOString(), source: story.url });
   return alternativeCoverage(story, mode, cached, {
     search: async () => {
+      if (key && settings.model && searchRoute(settings) !== 'off') progress?.('Searching the web for other coverage…');
       const job = withDeadline(12000, signal);
       const [feed, web] = await Promise.all([
         searchFeed(query, mode, signal).catch(() => []),

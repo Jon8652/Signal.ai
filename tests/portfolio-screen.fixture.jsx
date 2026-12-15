@@ -120,7 +120,7 @@ function ChatFixture() {
       META: 'Internet Content & Information', SOFI: 'Credit Services', RKLB: 'Aerospace & Defense',
     }; } } : {}),
     async discover() { return []; },
-    async news(listings) { return { stories: [{ ...story, symbol: 'Market' }, ...(listings.some((l) => l.symbol === 'NVDA') ? [story] : [])] }; },
+    async news({ listings }) { return { stories: [{ ...story, symbol: 'Market' }, ...(listings.some((l) => l.symbol === 'NVDA') ? [story] : [])] }; },
     async article() { return { story, excerpt: '' }; },
     async alternatives() { return [{ story: { ...story, title: 'Chip buyers raise their orders', publisher: 'BBC News', access: undefined,
       url: 'https://www.bbc.com/news/articles/chip-demand' }, excerpt: 'Chip orders rose in the latest report.' }]; },

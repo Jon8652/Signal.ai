@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { chatCoverage, savedChatStories } from '../lib/chatCoverage.ts';
 import test from 'node:test';
 import { closeNews, indexMove, recapNotification, screenMove, trackedMoves } from '../lib/closeRecap.ts';
 
@@ -49,4 +50,20 @@ test('close coverage includes relevant session-specific material only and dedupl
   const selected = closeNews([article, { ...article,url: article.url + '?utm_source=news' }, tracked, topic, other,
     { ...topic, published: prior, title:'Earlier story' }], [position], 'lithium, EVs', session);
   assert.deepEqual(selected.map((s) => s.url).sort(), [article.url, tracked.url, topic.url].sort());
+});
+
+test('close checks exclude duplicates, stale stories, other filters and morning-only coverage', () => {
+  const query={kind:'close',listings:[position],session};
+  const article={symbol:'Market',published:session.closeAt-4*3600000,publisher:'Reuters',title:'Wall Street opens higher',
+    url:'https://www.reuters.com/us-open'};
+  const tracked={...article,symbol:'RKLB',title:'Rocket Lab updates its launch plan',url:article.url+'/space'};
+  const wrap={...article,published:session.closeAt,title:'US stocks rally into the close',url:article.url+'/close'};
+  const snapshot={history:[{newsMode:'normal',stories:[article,tracked]},{newsMode:'flexible',stories:[wrap]}]};
+  const saved=savedChatStories(snapshot,'normal');
+  assert.deepEqual(saved,[article,tracked]);
+  for (const invalid of [{...wrap,published:article.published},{...wrap,published:session.closeAt-86400000},
+    {...wrap,url:article.url+'?utm_source=test'},{...wrap,title:article.title}]) {
+    assert.ok(chatCoverage(query,[...saved,invalid],'normal').gap);
+  }
+  assert.equal(chatCoverage(query,[...saved,wrap],'normal').gap,undefined);
 });

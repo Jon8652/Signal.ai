@@ -19,18 +19,24 @@ export async function alternativeCoverage(story: Story, mode: NewsMode, cached: 
     const a = host(original), b = host(candidate);
     return a !== b && !a.endsWith('.' + b) && !b.endsWith('.' + a);
   };
-  const fromCache = cached.filter((s) => !s.access && sameEvent(story, s)).map((s) => s.url);
-  const fromSearch = await sources.search().catch(() => []);
-  const urls = [...new Set([...fromCache, ...fromSearch])].filter(fromOtherOutlet).slice(0, 10);
-  const checked = await mapLimit(urls, 3, (url) => sources.open(url).catch(() => null));
   const now = Date.now();
   const currentBrief = mode !== 'strict' && recentArticle(story.published, now, mode);
-  const open = checked.filter((d): d is ArticleDetail => !!d && !d.story.access && !!d.excerpt.trim() &&
-    fromOtherOutlet(d.story.url) && nearbyEvent(story, d.story) &&
-    (!currentBrief || recentArticle(d.story.published, now, mode)));
-  if (!open.length) return [];
-  const ids = await sources.classify?.(open).catch(() => null);
-  const related = Array.isArray(ids) ? open.filter((_, i) => ids.includes(i)) : open.filter((d) => sameEvent(story, d.story));
+  const tried = new Set<string>();
+  async function verify(urls: string[]) {
+    const candidates = [...new Set(urls)].filter(url => !tried.has(url) && fromOtherOutlet(url)).slice(0, 10);
+    const checked = await mapLimit(candidates, 3, (url) => {
+      tried.add(url);
+      return sources.open(url).catch(() => null);
+    });
+    const open = checked.filter((d): d is ArticleDetail => !!d && !d.story.access && !!d.excerpt.trim() &&
+      fromOtherOutlet(d.story.url) && nearbyEvent(story, d.story) &&
+      (!currentBrief || recentArticle(d.story.published, now, mode)));
+    if (!open.length) return [];
+    const ids = await sources.classify?.(open).catch(() => null);
+    return Array.isArray(ids) ? open.filter((_, i) => ids.includes(i)) : open.filter((d) => sameEvent(story, d.story));
+  }
+  let related = await verify(cached.filter(s => !s.access && sameEvent(story, s)).map(s => s.url));
+  if (!related.length) related = await verify(await sources.search().catch(() => []));
   related.sort((a, b) => {
     const newest = b.story.published - a.story.published;
     const priority = sourcePriority(b.story.url) - sourcePriority(a.story.url);
