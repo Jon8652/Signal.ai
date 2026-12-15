@@ -8,9 +8,21 @@ Open the download on your phone and tap **Install**. If Signal or Signal.ai is a
 
 ## First run
 
-1. Open **Settings**, enter your DashScope base URL, model ID and API key, then tap **Save settings**. The default URL is `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`. With `qwen4-max`, try **Test chat** for a basic reply and **Test web search** for a headline, publisher and publication date. [DashScope web search](https://www.alibabacloud.com/help/en/model-studio/web-search)
+1. Open **Settings → AI provider**, enter your HTTPS base URL, model ID and API key, then tap **Test chat**. Choose **Chat Completions** or **Responses** under **Chat and analysis** to match your model. Tap **Save settings** to keep your changes.
 2. Go to **Portfolio → Add holding**, select the listing and enter your share count and average purchase price. On a fresh install, **Watchlist** starts with Tesla, Amazon, Alphabet (GOOGL), Microsoft, NVIDIA, Apple and Meta. Use **Watchlist → Add stock** to follow another company, or remove any starter stock. Updates keep your saved list. Check the exchange when choosing a listing, particularly for OTC names such as BYDDY. Holdings use USD. Watchlist quotes use the listing’s trading currency.
 3. Optionally, add an **Alpha Vantage** key for US closing prices or a contact email under **SEC filings** for earnings lookups. The app stores API keys in Android SecureStore.
+
+## Chat and optional web search
+
+**Web search** is separate from **Chat and analysis**. Choose **Off** to rely on publisher feeds and the saved brief. Chat can still use that coverage if a provider rejects a search request. The app sends requests directly to your selected provider. Changing the host clears the key field.
+
+| Provider | Base URL | What **Auto** does for web search |
+| --- | --- | --- |
+| DashScope | `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` | Uses Responses for `qwen4-max` and DashScope Chat Completions search for other models. |
+| OpenAI | `https://api.openai.com/v1` | Uses Responses for standard models and Chat Completions for dedicated search models. |
+| Other OpenAI-compatible providers | Use the full base path supplied by the provider, including any `/api/v1` or `/v1` prefix. | Uses publisher feeds. Select **Responses** or **Chat Completions** explicitly to try provider search. |
+
+If web search needs a different model, enter its ID in **Search model**. It uses the same base URL and key. Tap **Test web search** to check for a recent article, publisher and date. Search availability depends on the model and account. [OpenAI web search](https://developers.openai.com/api/docs/guides/tools-web-search) · [DashScope web search](https://www.alibabacloud.com/help/en/model-studio/web-search)
 
 ## 📊 Portfolio and daily brief
 
@@ -19,7 +31,7 @@ Open the download on your phone and tap **Install**. If Signal or Signal.ai is a
 - **See your portfolio weights.** Swipe left on **Portfolio value** for the heatmap. Tile area shows each holding’s share of priced value. During regular hours, colour shows the day’s move. Outside regular hours, tile size and colour follow the same prices as the overnight total. Darker green and red show larger gains and losses against the last close. A holding carried at its close shows a neutral 0.00%. Small holdings have tappable labels in the same card. The app remembers your last view.
 - **Check the overnight total.** Tap the counts under the value to see the price, shares and contribution for each holding. Outside regular hours, the newest verified after-hours, overnight or pre-market trade counts once toward “overnight.” Holdings without a trade in that window use their last known close. During regular trading, the card uses verified intraday trades. If a holding has no usable price, the card identifies it and withholds the total.
 - **Read news about your companies.** The daily brief brings together market news and coverage of your holdings and watchlist. **Normal** is the default. **Strict** focuses on established newsrooms and official releases. **Flexible** also includes relevant independent blogs, public social posts and foreign-language reporting translated into English. Normal and Flexible look back 48 hours and prioritize newer stories. Change modes in **Settings → News sources**.
-- **Open a stock.** **Latest coverage** starts with its two newest headlines. Tap **Show more** for the remaining stories. **Latest earnings report** links the original release. Tap **Summarize with Qwen** for revenue, margins and guidance, with prior-quarter and prior-year comparisons when supported.
+- **Open a stock.** **Latest coverage** starts with its two newest headlines. Tap **Show more** for the remaining stories. **Latest earnings report** links the original release. Tap **Summarize with AI** for revenue, margins and guidance, with prior-quarter and prior-year comparisons when supported.
 - **Check the earnings calendar.** **Coming up** in the brief checks issuer calendars and advance announcements for the next 90 days, even when a past SEC filing is already on the stock page. Confirmed call times appear in your phone’s time zone. The card shows how many listings had verifiable calendar coverage when some sources are unavailable.
 - **Record a trade.** Choose **Buy** or **Sell** in the position editor and enter shares and execution price. **Balance** records an opening holding or a correction. **Portfolio → Position activity** includes closed holdings and shows when each entry was saved.
 - **Ask a follow-up.** **Analyze Stock** covers company news and price performance over the latest session, five trading sessions and the year to date. **Analyze my portfolio** explains what drove the move and shows your largest holdings and industry weights. Use **Discuss in Chat** on a story, then tap the source count under the reply to open its references. Star a conversation to keep its replies and sources. Open **Chat → Saved chats** to read it again or continue it.
@@ -27,7 +39,7 @@ Open the download on your phone and tap **Install**. If Signal or Signal.ai is a
 <details>
 <summary>Where quotes, headlines and filings come from</summary>
 
-The app checks batched CNBC quotes on open and verifies the exchange, listing and observation time. When a quote is missing or old, it tries another structured source. Qwen search can locate a listing page on CNBC, Yahoo Finance or Nasdaq. The app reads the price from the page’s data. Check the timestamp for infrequently traded stocks, particularly on OTC markets. Ordinary intraday refreshes use no Alpha Vantage calls. If a key is configured, this installation caps Alpha Vantage at 25 attempts per rolling 24 hours. [Alpha Vantage quote reference](https://www.alphavantage.co/documentation/#latestprice)
+The app checks batched CNBC quotes on open and verifies the exchange, listing and observation time. When a quote is missing or old, it tries another structured source. Optional AI web search can locate a listing page on CNBC, Yahoo Finance or Nasdaq. The app reads the price from the page’s data. Check the timestamp for infrequently traded stocks, particularly on OTC markets. Ordinary intraday refreshes use no Alpha Vantage calls. If a key is configured, this installation caps Alpha Vantage at 25 attempts per rolling 24 hours. [Alpha Vantage quote reference](https://www.alphavantage.co/documentation/#latestprice)
 
 All news modes include outlets such as Bloomberg, the Financial Times and Handelsblatt. Normal and Flexible also look for Investing.com coverage and Yahoo Finance partner reporting. Pull to refresh for fresh headlines. On a quick reopen, a completed news search is reused for up to 15 minutes. If a story is paywalled or blocked, Chat looks for other coverage of the same event.
 

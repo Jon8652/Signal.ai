@@ -23,7 +23,7 @@ const { refreshIssuerEvents, savedEvents, listenEvents, summarizeEvent } = await
 imports.deregister();
 
 const stock = (symbol, name, exchange = 'NASDAQ') => ({symbol, name, exchange, currency:'USD', watched:true});
-const config = {...defaultSettings, model:'qwen4-max', base:'https://provider.example/v1'};
+const config = {...defaultSettings, model:'qwen4-max', base:'https://provider.example/v1', searchApi:'responses'};
 const signal = () => new AbortController().signal;
 const page = (body, status = 200) => new Response(body, {status,headers:{'Content-Type':'text/html'}});
 const item = stock('OPAL','Opal Robotics Inc.');

@@ -10,6 +10,7 @@ import { chatLibrary, loadPortfolioIndustries, loadPositionActivity } from '../l
 import type { SavedTurn } from '../lib/savedChats';
 import type { Instrument, Keys, Settings, Snapshot, Story } from '../lib/domain';
 import { dailyRefreshModule } from '../lib/dailySchedule';
+import { withDeadline } from '../lib/http';
 
 export function useMarketChat(items: Instrument[], snapshot: Snapshot, settings: Settings, keys: Keys, services?: ChatServices) {
   const [turns, setTurns] = useState<SavedTurn[]>([]);
@@ -114,16 +115,26 @@ export function useMarketChat(items: Instrument[], snapshot: Snapshot, settings:
           (text) => { if (generation.current === ticket) setPartial(text); });
       } else turn = await answerQuestion(request, previous, items, snapshot.history[0], services ?? {
         newsMode: settings.newsMode,
-        ask: (prompt) => complete(settings, keys.qwen, prompt),
+        ask: (prompt) => complete(settings, keys.qwen, prompt, undefined, abort.signal),
         stream: (prompt, onDelta) => streamChat(settings, keys.qwen, prompt, onDelta, abort.signal),
-        discover: fetchListings,
+        discover: symbols => fetchListings(symbols, true, abort.signal),
         quotes: (selected) => lookupChatQuotes(selected, () => portfolio.current.quotes,
-          () => getQuotes(selected, portfolio.current.quotes, keys, settings, () => {}, abort.signal), abort.signal),
+          () => getQuotes(selected, portfolio.current.quotes, keys, settings, () => {}, abort.signal, 12000), abort.signal),
         industries: (holdings) => loadPortfolioIndustries(holdings, abort.signal),
         activity: loadPositionActivity,
-        news: (listings) => getBrief(listings, settings, keys.qwen),
-        article: (url) => readNewsArticle(url, settings, keys.qwen, true),
-        alternatives: (story) => findAlternativeCoverage(story, settings, keys.qwen, snapshot.history[0]?.stories),
+        news: async listings => {
+          // Don't hold a reply open for a slow provider search or ranking pass.
+          const job = withDeadline(20000, abort.signal);
+          let verified: Snapshot['history'][number] | undefined;
+          try {
+            return await getBrief(listings, settings, keys.qwen, undefined, async early => { verified = early; }, job.signal);
+          } catch (error) {
+            if (verified && !abort.signal.aborted) return verified;
+            throw error;
+          } finally { job.dispose(); }
+        },
+        article: url => readNewsArticle(url, settings, keys.qwen, true, undefined, abort.signal),
+        alternatives: story => findAlternativeCoverage(story, settings, keys.qwen, snapshot.history[0]?.stories, abort.signal),
         performance: getStockPerformance,
       }, (status) => { if (generation.current === ticket) setPhase(status); },
       (text, sources) => {

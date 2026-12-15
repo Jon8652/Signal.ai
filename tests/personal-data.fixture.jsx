@@ -33,7 +33,7 @@ if (!empty) {
     symbol,name:['Opal Robotics Inc.','Amazon.com, Inc.','CoreWeave, Inc.'][i],watched:true,currency:'USD',exchange:'NASDAQ'
   })) : items;
   localStorage.setItem(prefix+'instruments',JSON.stringify(listings));
-  localStorage.setItem(prefix+'settings',JSON.stringify({...defaultSettings,base:'https://fixture.invalid/v1',model:issuerLookup?'qwen4-max':'fixture-model',
+  localStorage.setItem(prefix+'settings',JSON.stringify({...defaultSettings,base:'https://fixture.invalid/v1',searchApi:'responses',model:issuerLookup?'qwen4-max':'fixture-model',
     ...(issuerLookup && {secContact:'test@example.org'}),privateMode:true}));
 }
 webSecureStore.getValueWithKeyAsync=async name=> !empty && name.startsWith('signal.ai.')?'fixture-key':null;

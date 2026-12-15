@@ -158,6 +158,8 @@ export function useSignal(showNews: boolean) {
       ? broaderNewsPreview(undefined, previous.snapshot.history, previous.items, settings.newsMode) : undefined;
     update({ settings, keys, ...(preview ? { snapshot: { ...previous.snapshot, history: [preview] } } : {}) });
     if (credentialsChanged || settings.model !== previous.settings.model ||
+        settings.chatApi !== previous.settings.chatApi || settings.searchApi !== previous.settings.searchApi ||
+        settings.searchModel !== previous.settings.searchModel ||
         settings.newsMode !== previous.settings.newsMode || settings.topics !== previous.settings.topics ||
         settings.secContact !== previous.settings.secContact) changed();
   };

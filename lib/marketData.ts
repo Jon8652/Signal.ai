@@ -1,7 +1,8 @@
 import type { Instrument, Keys, Listing, Quote, Settings } from './domain';
-import { request, mapLimit, checkActive } from './http';
+import { request, mapLimit, checkActive, withDeadline } from './http';
 import { needsIntraday, parseAlpha, parseCnbc, parseNasdaq, parseYahoo, preferQuote as prefer, sameQuoteVenue, usQuoteVenue, yahooSymbol } from './quotes';
 import { complete } from './aiClient';
+import { searchRoute } from './responsesSearch';
 import { alphaData } from './alpha';
 import { addExtendedQuotes } from './extendedQuotes';
 import { readYahooQuotePage } from './yahooQuotePage';
@@ -52,6 +53,7 @@ export async function getQuotes(
   settings: Settings,
   onQuotes: (quotes: Record<string, Quote>) => void,
   signal?: AbortSignal,
+  searchTimeout = 240000,
 ) {
   const quotes = { ...saved };
   const ordered = [...items].sort((a, b) => Number(!!b.position) - Number(!!a.position));
@@ -82,15 +84,16 @@ export async function getQuotes(
     if (!backup || needsIntraday(item, backup, Date.now())) unresolved.push(item);
   });
   // Search yields source links only. A price is always parsed independently on the phone.
-  if (unresolved.length && keys.qwen && settings.model) {
+  if (unresolved.length && keys.qwen && settings.model && searchRoute(settings) !== 'off') {
     const list = unresolved.map(({ symbol, name, exchange }) => ({ symbol, name, exchange }));
+    const lookup = withDeadline(searchTimeout, signal);
     const found = await complete(
       settings,
       keys.qwen,
       'Search for a fresh quote source for each listing. Prefer the Nasdaq market-activity stock page for US listings, or its exact CNBC or Yahoo Finance quote page. Return {"links":[{"symbol":"...","url":"https://..."}]}. Do not return prices. ' +
         JSON.stringify(list),
-      'links', signal,
-    ).catch(() => null);
+      'links', lookup.signal,
+    ).catch(() => null).finally(lookup.dispose);
     if (Array.isArray(found?.links)) {
       await mapLimit(unresolved, 3, async (item) => {
         const link = found.links.find((x: { symbol?: string }) => x?.symbol === item.symbol)?.url;

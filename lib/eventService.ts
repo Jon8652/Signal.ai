@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { complete } from './aiClient';
+import { searchRoute } from './responsesSearch';
 import { investorUrl, issuerHostMatches } from './issuerUrl';
 import { blockedPage, discoverIrPage, irFromFiling, issuerName } from './issuerDiscovery';
 import { localDay, type Instrument, type Settings } from './domain';
@@ -198,7 +199,7 @@ async function fetchIssuer(item: Instrument, settings: Settings, key: string, ol
       await checkpoint(snapshot([...prior.filter(e => e.kind === 'upcoming'), secReport], true));
     if (!corporateSite) corporateSite = await discoverWebsite(item, signal).catch(() => undefined);
     try {
-      const search = key && settings.model ? async () => {
+      const search = key && settings.model && searchRoute(settings) !== 'off' ? async () => {
         const data = await complete(settings, key,
           'Find the official investor relations landing page for the exact listed issuer ' +
           JSON.stringify({ company: item.name, symbol: item.symbol, exchange: item.exchange, local: issuer.local, corporateWebsite: corporateSite }) +
@@ -375,7 +376,7 @@ async function refreshDue(items: Instrument[], settings: Settings, key: string, 
   });
   // Publish every issuer's direct results before slower web searches. A 20-F
   // establishes a historical report, never the next earnings date.
-  if (!key || !settings.model || parent.aborted) return;
+  if (!key || !settings.model || parent.aborted || searchRoute(settings) === 'off') return;
   const searches = items.filter(item => {
     const row = previous[item.symbol];
     return row?.ir && Date.now() - (row.searchChecked ?? 0) >= 3 * 3600000 &&
@@ -394,7 +395,8 @@ async function refreshDue(items: Instrument[], settings: Settings, key: string, 
 }
 let active: { scope: string; abort: () => void; signal: AbortSignal; done: Promise<void> } | undefined;
 export function refreshIssuerEvents(items: Instrument[], settings: Settings, key: string, parent: AbortSignal) {
-  const scope = JSON.stringify([items.map(eventScope).sort(), settings.secContact, settings.base, settings.model, !!key]);
+  const scope = JSON.stringify([items.map(eventScope).sort(), settings.secContact, settings.base, settings.model,
+    settings.chatApi, settings.searchApi, settings.searchModel, !!key]);
   if (active?.scope === scope && !active.signal.aborted) return active.done;
   active?.abort();
   const budget = withDeadline(300000, parent);
@@ -426,7 +428,7 @@ async function earlierReports(event: CompanyEvent, item: Instrument, record: Iss
       if (best) candidates.push(best.url);
       else missing.push(target === 91 ? 'the immediately preceding fiscal quarter' : 'the same fiscal quarter one year earlier');
     }
-    if (missing.length && (ir || cik)) {
+    if (missing.length && (ir || cik) && searchRoute(settings) !== 'off') {
       const host = ir ? new URL(ir).hostname : undefined;
       const prompt = 'Find original quarterly earnings reports for the exact issuer ' + JSON.stringify({ company: item.name, symbol: item.symbol, local: issuer.local,
         latestReport: event.title, publicationDate: event.day }) + '. Find the reports for ' + missing.join(' and ') +

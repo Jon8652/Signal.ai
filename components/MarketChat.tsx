@@ -128,7 +128,7 @@ export function MarketChat({ chat, connected, onSetup }: { chat: State; connecte
           m.requested = undefined;
         }}
         onContentSizeChange={(_, content) => { geometry.current.content = content; alignReply(); }}>
-        {!connected ? <Card><Text style={s.sub}>Connect Qwen</Text><Text style={s.small}>Use your saved AI provider to ask a question.</Text>
+        {!connected ? <Card><Text style={s.sub}>Connect an AI provider</Text><Text style={s.small}>Enter a model and API key in Settings to ask a question.</Text>
           <Button label="Open Settings" onPress={onSetup} /></Card> :
         !chat.turns.length && !busy && !chat.article && <View style={{ gap: 10 }}>
           <Text style={s.sub}>Ask about your markets</Text>

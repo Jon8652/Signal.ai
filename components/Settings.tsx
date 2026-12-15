@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Linking, PermissionsAndroid, Platform, Pressable, Switch, Text, View } from 'react-native';
-import { complete } from '../lib/aiClient';
-import { newsModes, normalizeBase, type Keys, type Settings as Preferences } from '../lib/domain';
+import { streamChat } from '../lib/aiClient';
+import { chatApis, searchApis, newsModes, normalizeBase, type Keys, type Settings as Preferences } from '../lib/domain';
+import { searchRoute } from '../lib/responsesSearch';
 import { testSearch } from '../lib/news';
 import type { DailyRefreshSchedule } from '../lib/dailySchedule';
 import { dailyRefreshModule } from '../lib/dailySchedule';
@@ -13,6 +14,34 @@ const newsHelp = {
   normal: 'Broader business and investing coverage, screened for relevance and quality.',
   flexible: 'Also includes independent blogs, social posts and translated reporting. Reputable coverage comes first.',
 };
+
+const apiNames = { chat: 'Chat Completions', responses: 'Responses', off: 'Off', auto: 'Auto' };
+const searchHelp = {
+  off: 'Chat uses publisher feeds and verified coverage from your brief.',
+  responses: 'Uses the Responses web search tool. Chat can still use your brief if search fails.',
+  chat: 'Uses Chat Completions with web search options. Choose a search-capable model.',
+  dashscope: 'Uses DashScope search through Chat Completions.',
+};
+
+function ApiPicker<T extends keyof typeof apiNames>({ label, choices, value, select }: {
+  label: string; choices: readonly T[]; value: T; select: (choice: T) => void;
+}) {
+  const { s, color } = useAppTheme();
+  return <View style={{ gap: 6 }}>
+    <Text style={s.label}>{label}</Text>
+    <View accessibilityRole="radiogroup" accessibilityLabel={label} style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+      {choices.map(choice => {
+        const selected = choice === value;
+        return <Pressable key={choice} accessibilityRole="radio" accessibilityState={{ checked: selected }}
+          accessibilityLabel={label + ' · ' + apiNames[choice]} onPress={() => select(choice)}
+          style={{ flexBasis: '47%', flexGrow: 1, minHeight: 44, justifyContent: 'center', padding: 6,
+            backgroundColor: selected ? color.green : color.paper, borderRadius: 9 }}>
+          <Text style={{ textAlign: 'center', color: selected ? color.onAccent : color.ink, fontWeight: '600' }}>{apiNames[choice]}</Text>
+        </Pressable>;
+      })}
+    </View>
+  </View>;
+}
 
 export function Settings({
   initial,
@@ -31,29 +60,37 @@ export function Settings({
   const [v, set] = useState(initial),
     [k, setK] = useState(keys),
     [status, say] = useState(''),
+    [testResult, setTestResult] = useState(''),
     [busy, working] = useState(false);
+  const route = searchRoute(v);
+  function change(next: Preferences) {
+    setTestResult('');
+    set(next);
+  }
   async function action(task: 'save' | 'chat' | 'search') {
     working(true);
     say('');
     try {
-      const cfg = { ...v, base: normalizeBase(v.base), model: v.model.trim() };
+      const cfg = { ...v, base: normalizeBase(v.base), model: v.model.trim(), searchModel: v.searchModel.trim() };
       if (task === 'save') {
         if (cfg.secContact && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cfg.secContact)) throw Error('Enter a valid SEC contact email or leave the field empty.');
         await onSave(cfg, { qwen: k.qwen.trim(), alpha: k.alpha.trim() });
         say('Settings saved.');
       }
       if (task === 'chat') {
-        const out = await complete(cfg, k.qwen, 'Return {"ok":true}.');
-        if (out?.ok !== true) throw Error('The model returned an unexpected response.');
-        say('Chat connection verified.');
+        setTestResult('Testing chat…');
+        await streamChat(cfg, k.qwen, 'Reply with the single word OK.', () => {});
+        setTestResult('Chat verified · ' + apiNames[cfg.chatApi]);
       }
       if (task === 'search') {
+        setTestResult('Testing web search…');
         const article = await testSearch(cfg, k.qwen);
-        say('Web search verified · ' + article.publisher + ' · ' +
+        setTestResult('Web search verified · ' + article.publisher + ' · ' +
           new Date(article.published).toLocaleDateString() + '\n' + article.title);
       }
     } catch (e) {
-      say(errorText(e));
+      if (task === 'save') say(errorText(e));
+      else setTestResult(errorText(e) + (task === 'search' ? ' Chat can still use your brief.' : ''));
     } finally {
       working(false);
     }
@@ -73,27 +110,33 @@ export function Settings({
               same = new URL(base).origin === new URL(v.base).origin;
             } catch {}
             if (!same) setK({ ...k, qwen: '' });
-            set({ ...v, base });
+            change({ ...v, base, ...(!same && { chatApi: 'chat', searchApi: 'auto', searchModel: '' }) });
           }}
         />
         <Field
           label="Model"
           autoCapitalize="none"
           value={v.model}
-          onChangeText={(model) => set({ ...v, model })}
-          placeholder="Your DashScope model ID"
+          onChangeText={(model) => change({ ...v, model })}
+          placeholder="Model ID from your provider"
         />
         <Field
-          label="Qwen API key"
+          label="API key"
           autoCapitalize="none"
           secureTextEntry
           value={k.qwen}
-          onChangeText={(qwen) => setK({ ...k, qwen })}
+          onChangeText={(qwen) => { setTestResult(''); setK({ ...k, qwen }); }}
         />
-        <View style={s.row}>
+        <ApiPicker label="Chat and analysis" choices={chatApis} value={v.chatApi} select={chatApi => change({ ...v, chatApi })} />
+        <ApiPicker label="Web search" choices={searchApis} value={v.searchApi} select={searchApi => change({ ...v, searchApi })} />
+        <Text style={s.small}>{v.searchApi === 'auto' && route === 'off' ? 'Auto uses publisher feeds for this provider. Choose an API to try web search.' : searchHelp[route]}</Text>
+        {route !== 'off' && <Field label="Search model · optional" placeholder="Use chat model" autoCapitalize="none"
+          value={v.searchModel} onChangeText={searchModel => change({ ...v, searchModel })} />}
+        <View style={[s.row, { flexWrap: 'wrap' }]}>
           <Button secondary label="Test chat" disabled={busy} onPress={() => action('chat')} />
-          <Button secondary label="Test web search" disabled={busy} onPress={() => action('search')} />
+          {route !== 'off' && <Button secondary label="Test web search" disabled={busy} onPress={() => action('search')} />}
         </View>
+        {!!testResult && <Text accessibilityLiveRegion="polite" style={s.text}>{testResult}</Text>}
       </Card>
       <Card>
         <Text style={s.sub}>Market data</Text>

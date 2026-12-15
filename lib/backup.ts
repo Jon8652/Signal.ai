@@ -1,5 +1,5 @@
 import { investorUrl } from './issuerUrl.ts';
-import { defaultSettings, newsModes, normalizeBase, normalizeRefreshTimes, positiveDecimal, type Instrument, type PortfolioPage, type Settings, type Story } from './domain.ts';
+import { chatApis, defaultSettings, newsModes, normalizeBase, normalizeRefreshTimes, positiveDecimal, searchApis, type Instrument, type PortfolioPage, type Settings, type Story } from './domain.ts';
 import { historyLimit, type PortfolioHistory } from './portfolioHistory.ts';
 import type { PositionActivity, TradeInput } from './trades.ts';
 import type { SavedConversation, SavedTurn } from './savedChats.ts';
@@ -173,6 +173,9 @@ export function parseBackup(text: string): PersonalData {
   const newsMode = newsModes.find((mode) => mode === s.newsMode);
   if (!newsMode || (data.portfolioPage !== 'value' && data.portfolioPage !== 'heatmap')) throw Error('Unknown setting in backup.');
   const settings: Settings = {
+    chatApi: chatApis.find(api => api === s.chatApi) ?? defaultSettings.chatApi,
+    searchApi: searchApis.find(api => api === s.searchApi) ?? defaultSettings.searchApi,
+    searchModel: s.searchModel === undefined ? '' : string(s.searchModel, 300, true),
     base: normalizeBase(string(s.base, 2000)), model: string(s.model, 300, true),
     topics: string(s.topics, 1000, true), newsMode, dailyRefresh: bool(s.dailyRefresh), privateMode: bool(s.privateMode),
     refreshTimes: normalizeRefreshTimes(s.refreshTimes === undefined ? defaultSettings.refreshTimes : s.refreshTimes)

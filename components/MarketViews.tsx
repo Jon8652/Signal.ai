@@ -313,9 +313,9 @@ export const BriefView = memo(function BriefView({
       {eventSettings && <CompanyEvents items={items} settings={eventSettings} apiKey={eventKey}/>}
       {!hasAi && (
         <Card>
-          <Text style={s.sub}>Connect Qwen</Text>
+          <Text style={s.sub}>Connect an AI provider</Text>
           <Text style={s.small}>
-            Add your model and key for web search and personalized headline selection.
+            Add your model and key for chat and personalized headline selection. Web search is optional.
           </Text>
           <Button secondary label="Open Settings" onPress={onSetup} />
         </Card>
@@ -329,7 +329,7 @@ export const BriefView = memo(function BriefView({
       {b && (
         <>
           <Text style={s.small}>
-            {b.savedPreview ? 'Saved coverage' : b.partial ? 'Partial update' : 'Updated'} {labelTime(b.checked)} · {b.curated ? 'Selected by Qwen' : 'Publisher feed'}
+            {b.savedPreview ? 'Saved coverage' : b.partial ? 'Partial update' : 'Updated'} {labelTime(b.checked)} · {b.curated ? 'Selected by AI' : 'Publisher feed'}
           </Text>
           {!!insights?.length && (
             <Card>

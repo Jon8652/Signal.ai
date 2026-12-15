@@ -350,7 +350,11 @@ export async function answerQuestion(request: ChatRequest, history: ChatTurn[], 
     const refreshNews = plan.mode !== 'portfolio' || /\b(?:news|headlines?|reporting|why|drove|driving|catalysts?)\b/i.test(question);
     if ((!fresh || !stories.length) && refreshNews) {
       const latest = await services.news(plan.mode === 'market' ? [] : focus).catch(() => null);
-      if (latest) stories = latest.stories.filter(relevant);
+      if (latest) {
+        const refreshed = latest.stories.filter(relevant);
+        const seen = new Set(refreshed.map(s => s.url));
+        stories = [...refreshed, ...stories.filter(s => !seen.has(s.url))];
+      }
     }
     if (services.newsMode && services.newsMode !== 'strict') stories.sort((a, b) => b.published - a.published);
     const reports = stories.slice(0, 8).map((s) => newsEvidence(s));

@@ -31,7 +31,7 @@ function EventRow({ event, item, record, settings, apiKey }: { event: CompanyEve
     </Pressable>
     {event.kind === 'reported' && !summary && !!apiKey && !!settings.model &&
       <Pressable disabled={busy} accessibilityRole="button" style={{ paddingVertical: 6 }} onPress={summarize}>
-        <Text style={s.link}>{busy ? 'Checking earnings and earlier quarters…' : 'Summarize with Qwen'}</Text>
+        <Text style={s.link}>{busy ? 'Checking earnings and earlier quarters…' : 'Summarize with AI'}</Text>
       </Pressable>}
     {summary && metrics.map(field => <Text key={field} style={s.small}><Text style={{ fontWeight: '700' }}>{field[0].toUpperCase() + field.slice(1)}  </Text>{summary[field] || 'Not found in the release excerpt.'}</Text>)}
     {summary && comparisonPeriods.map(period => {

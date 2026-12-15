@@ -16,7 +16,8 @@ type BackgroundResult = 'updated' | 'skipped' | 'failed';
 function newsScope({ items, settings, keys }: Input) {
   const listings = items.map(({ symbol, name, exchange, currency, position }) =>
     [symbol, name, exchange, currency, !!position]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
-  return JSON.stringify([settings.newsMode, settings.topics, settings.base, settings.model, !!keys.qwen, listings]);
+  return JSON.stringify([settings.newsMode, settings.topics, settings.base, settings.model,
+    settings.chatApi, settings.searchApi, settings.searchModel, !!keys.qwen, listings]);
 }
 
 async function updateIssuers(input: Input, signal: AbortSignal) {

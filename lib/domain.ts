@@ -57,7 +57,13 @@ export type Brief = {
 export const newsModes = ['strict', 'normal', 'flexible'] as const;
 export type NewsMode = typeof newsModes[number];
 export type PortfolioPage = 'value' | 'heatmap';
-export type Settings = { base: string; model: string; topics: string; newsMode: NewsMode; dailyRefresh: boolean; refreshTimes: number[]; privateMode: boolean; secContact?: string; closeAlerts?: boolean };
+export const chatApis = ['chat', 'responses'] as const;
+export const searchApis = ['auto', 'off', 'responses', 'chat'] as const;
+export type Settings = {
+  base: string; model: string; chatApi: typeof chatApis[number]; searchApi: typeof searchApis[number]; searchModel: string;
+  topics: string; newsMode: NewsMode; dailyRefresh: boolean; refreshTimes: number[];
+  privateMode: boolean; secContact?: string; closeAlerts?: boolean;
+};
 export type Keys = { qwen: string; alpha: string };
 export type Snapshot = {
   quotes: Record<string, Quote>;
@@ -76,6 +82,9 @@ export const defaultSettings: Settings = {
   newsMode: 'normal',
   base: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
   model: '',
+  chatApi: 'chat',
+  searchApi: 'auto',
+  searchModel: '',
   topics: '',
 };
 
@@ -92,6 +101,9 @@ export function restoreSettings(saved: Partial<Settings> | null): Settings {
   return {
     base: saved.base ?? defaultSettings.base,
     model: saved.model ?? defaultSettings.model,
+    chatApi: chatApis.find(api => api === saved.chatApi) ?? defaultSettings.chatApi,
+    searchApi: searchApis.find(api => api === saved.searchApi) ?? defaultSettings.searchApi,
+    searchModel: typeof saved.searchModel === 'string' ? saved.searchModel : '',
     topics: saved.topics ?? defaultSettings.topics,
     newsMode,
     dailyRefresh: saved.dailyRefresh !== false,

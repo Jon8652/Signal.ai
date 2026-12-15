@@ -9,7 +9,7 @@ const code = (body) => ({ url: 'data:text/javascript,' + encodeURIComponent(body
 const hooks = registerHooks({ resolve(spec, context, next) {
   if (spec === 'react-native') return code('export const Platform={OS:"android"}');
   if (spec === 'expo/fetch') return code('export const fetch=(...args)=>globalThis.fetch(...args)');
-  if (spec === './aiClient') return code('export const complete=(...args)=>globalThis.newsTestQwen(...args)');
+  if (spec === './aiClient') return code('export const complete=(...args)=>globalThis.newsTestQwen(...args), searchProvider=complete');
   if (context.parentURL?.includes('/lib/') && spec.startsWith('.') && !spec.endsWith('.ts')) return next(spec + '.ts', context);
   return next(spec, context);
 } });
