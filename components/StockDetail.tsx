@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { FlatList, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { priceText, valuation, type Brief, type Instrument, type Quote, type Story, type Settings } from '../lib/domain';
+import { PersonalAmounts } from './PersonalAmounts';
 import { StockEarnings } from './CompanyEvents';
 import { Button, Card, themedStyles, useAppTheme } from './ui';
 import { Headline, QuoteLabel } from './MarketViews';
@@ -40,6 +41,7 @@ export function StockDetail({ item, quote, brief, detailKind, settings, apiKey, 
     {item.position && (
       <Card>
         <Text style={s.sub}>Your position</Text>
+        <PersonalAmounts label={item.symbol + ' position'}>
         <Text style={s.text}>
           {item.position.shares} shares · average {priceText(Number(item.position.average))}
         </Text>
@@ -51,6 +53,7 @@ export function StockDetail({ item, quote, brief, detailKind, settings, apiKey, 
             <Text style={s.text}>Unrealized gain/loss · {priceText(value.gain)}</Text>
           </>
         )}
+        </PersonalAmounts>
       </Card>
     )}
     <StockEarnings item={item} settings={settings} apiKey={apiKey} />

@@ -1,3 +1,4 @@
+import { PersonalAmounts } from './PersonalAmounts';
 import { useEffect } from 'react';
 import { AppState, FlatList, Modal, Pressable, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -27,9 +28,11 @@ export function OvernightBreakdown({ overnight, privateMode, onClose }: {
         ListHeaderComponent={<Text style={s.small}>{overnightDateLabel(overnight.day)} · {overnight.rows.length} holdings</Text>}
         renderItem={({ item: row }) => <View style={s.card} testID={'overnight-row-' + row.symbol}>
           <View style={s.between}><Text style={s.sub}>{row.symbol}</Text>
-            <Text style={s.sub}>{row.value ? priceText(row.value) : '—'}</Text></View>
-          <Text style={s.text}>{row.price == null ? 'Awaiting a verified price' :
-            row.shares + ' shares × ' + priceText(row.price)}</Text>
+            <Text style={s.text}>{row.price == null ? 'Awaiting a verified price' : priceText(row.price)}</Text></View>
+          <PersonalAmounts label={row.symbol + ' overnight position'}>
+            <Text style={s.sub}>{row.value ? priceText(row.value) : '—'}</Text>
+            <Text style={s.text}>{row.shares} shares{row.price == null ? '' : ' × ' + priceText(row.price)}</Text>
+          </PersonalAmounts>
           {row.kind === 'overnight' && <Text style={s.small}>{row.tradeSession} trade · {labelTime(row.tradeAt!)}</Text>}
           {row.kind === 'intraday' && <Text style={s.small}>Intraday trade · {labelTime(row.tradeAt!)}</Text>}
           {row.close != null && <Text style={s.small}>Last close · {priceText(row.close)}{row.closeDay ? ' · ' + row.closeDay : ''}</Text>}

@@ -22,6 +22,23 @@ function setup(plan, response) {
   };
   return { items, trace, services };
 }
+test('three covered holdings cannot hide a missing driver, and complete coverage skips search', async () => {
+  const { items, services } = setup(null, { paragraphs: [] });
+  const holdings = items.slice(0,4).map(i => ({ ...i, position: { shares:'1', average:'5' } }));
+  const requests = [];
+  services.quotes = async () => Object.fromEntries(holdings.map(({symbol,exchange},i) => [symbol, {
+    symbol, exchange, currency:'USD', price:i ? 10 : 970, previous:i ? 10 : 900, at:Date.now()-60000,
+    daily:false, source:'CNBC', url:'https://www.cnbc.com/quotes/' + symbol,
+  }]));
+  services.news = async query => { requests.push(query.listings.map(l => l.symbol)); return {stories:[]}; };
+  const reports = holdings.map(({symbol},i) => ({...story, symbol, title: symbol + ' earnings results', url:ft.slice(0,-1)+i}));
+  const ask = stories => answerQuestion({mode:'portfolio',question:'Analyze my portfolio'}, [], holdings, {stories}, services);
+  const reply = await ask(reports.slice(1));
+  assert.deepEqual(requests, [['META']]);
+  assert.match(reply.answer, /META.*No verified report explained/);
+  await ask(reports);
+  assert.equal(requests.length, 1);
+});
 test('recorded trades give the agent dated context and exact historical executions stay local for exited stocks', async () => {
   const { items, services, trace } = setup({mode:'activity', symbols:['NIO']}, { paragraphs:[] });
   services.activity = async () => [{ symbol:'NIO', kind:'sell', at:Date.now(), before:{shares:'1.728451',average:'6'},

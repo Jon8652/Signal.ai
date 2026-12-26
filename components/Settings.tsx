@@ -176,7 +176,15 @@ export function Settings({
           <Text style={s.sub}>Private mode</Text>
           <Switch accessibilityLabel="Private mode" value={v.privateMode} onValueChange={(privateMode) => set({ ...v, privateMode })} />
         </View>
-        <Text style={s.small}>Hide Portfolio totals and gains until you tap to reveal them.</Text>
+        <Text style={s.small}>Hide portfolio totals and gains until you tap to reveal them.</Text>
+        {v.privateMode && <>
+          {['Hide totals only', 'Hide all personal amounts'].map((label, i) =>
+            <Pressable key={label} accessibilityRole="radio" accessibilityState={{ checked: !!v.hidePositions === !!i }}
+              onPress={() => set({ ...v, hidePositions: !!i })} style={{ paddingVertical: 12 }}>
+              <Text style={s.link}>{!!v.hidePositions === !!i ? '●  ' : '○  '}{label}</Text>
+            </Pressable>)}
+          <Text style={s.small}>Hide all also covers positions, trades and personal figures in Chat. Public quotes stay visible. Your own messages may contain amounts.</Text>
+        </>}
       </Card>
       <Card>
         <Text style={s.sub}>Brief preferences</Text>

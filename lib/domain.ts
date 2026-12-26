@@ -1,3 +1,4 @@
+import { matchesQuote } from './quotes.ts';
 import { Decimal } from 'decimal.js';
 import type { Insight } from './evidence';
 
@@ -62,7 +63,7 @@ export const searchApis = ['auto', 'off', 'responses', 'chat'] as const;
 export type Settings = {
   base: string; model: string; chatApi: typeof chatApis[number]; searchApi: typeof searchApis[number]; searchModel: string;
   topics: string; newsMode: NewsMode; dailyRefresh: boolean; refreshTimes: number[];
-  privateMode: boolean; secContact?: string; closeAlerts?: boolean;
+  privateMode: boolean; hidePositions?: boolean; secContact?: string; closeAlerts?: boolean;
 };
 export type Keys = { qwen: string; alpha: string };
 export type Snapshot = {
@@ -110,6 +111,7 @@ export function restoreSettings(saved: Partial<Settings> | null): Settings {
     refreshTimes: normalizeRefreshTimes(saved.refreshTimes ?? defaultSettings.refreshTimes),
     ...(saved.closeAlerts ? { closeAlerts: true } : {}),
     privateMode: saved.privateMode === true,
+    ...(saved.hidePositions === true && { hidePositions: true }),
     ...(saved.secContact ? { secContact: saved.secContact } : {}),
   };
 }
@@ -141,8 +143,7 @@ export function positiveDecimal(s: string, allowZero = false) {
   return /^\d{1,14}(\.\d{1,10})?$/.test(s.trim()) && (allowZero || new Decimal(s.trim()).gt(0));
 }
 export function valuation(item: Instrument, quote?: Quote) {
-  if (!item.position || !quote || quote.symbol !== item.symbol || !Number.isFinite(quote.price) ||
-      quote.price <= 0 || item.currency !== 'USD' || quote.currency !== 'USD') return null;
+  if (!item.position || !matchesQuote(item, quote) || item.currency !== 'USD') return null;
   const shares = new Decimal(item.position.shares);
   const price = new Decimal(quote.price);
   return {

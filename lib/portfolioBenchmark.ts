@@ -1,3 +1,5 @@
+import { marketClock } from './marketClock.ts';
+import { usCloseMinute } from './usSession.ts';
 import { request } from './http.ts';
 import type { HistoryPoint } from './portfolioHistory.ts';
 import { quoteSessionDay } from './quotes.ts';
@@ -50,11 +52,31 @@ export async function loadBenchmark(from: string, to: string, storage: Storage, 
   }
 }
 
-export function benchmarkComparison(points: HistoryPoint[], closes: Closes) {
-  const matched = points.filter(point => point.value !== null && point.value > 0 && Number.isFinite(point.index) && point.index > 0 &&
+function sharedDates(points: HistoryPoint[], closes: Closes) {
+  return points.filter(point => point.value !== null && point.value > 0 && Number.isFinite(point.index) && point.index > 0 &&
     Number.isFinite(closes[point.day]) && closes[point.day] > 0);
+}
+export function benchmarkComparison(points: HistoryPoint[], closes: Closes) {
+  const matched = sharedDates(points, closes);
   const first = matched[0], last = matched.at(-1);
   if (!first || !last || first.day === last.day) return;
   return { first: first.day, last: last.day, benchmark: 100 * (closes[last.day] / closes[first.day] - 1),
     portfolio: 100 * (last.index / first.index - 1) };
+}
+
+export function chartPeriod(history: HistoryPoint[], points: HistoryPoint[], closes?: Closes) {
+  const matched = closes ? sharedDates(points, closes) : [];
+  const comparing = matched.length >= 2;
+  const visible = comparing ? matched : points;
+  const first = points[0], last = points.at(-1);
+  const prior = first && history[history.indexOf(first) - 1];
+  const beforeClose = visible.filter(p => {
+    const end = usCloseMinute(p.day);
+    return end && Number.isFinite(p.at) && marketClock(p.at, 'America/New_York').minute < end;
+  }).map(p => p.day);
+  const fullStart = prior?.day ?? (first && first.openingIndex === first.index ? first.day : undefined);
+  return { visible, comparing, beforeClose, fullStart,
+    fullReturn: first && last ? (last.index / first.openingIndex - 1) * 100 : undefined,
+    baseIndex: comparing ? matched[0].index : first?.openingIndex,
+    baseGain: comparing ? matched[0].gain : first?.openingGain };
 }

@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 
 import { ActivityIndicator, Keyboard, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { useMarketChat } from '../hooks/useMarketChat';
 import { chatScrollTarget, followChatScroll, keyboardOverlap, type ChatFollow } from '../lib/chatLayout';
+import { PersonalAmounts } from './PersonalAmounts';
 import { ChatMarkdown } from './ChatMarkdown';
 import { SourceSheet, SourcesButton } from './ChatSources';
 import { Button, Card, themedStyles, useAppTheme } from './ui';
@@ -26,9 +27,12 @@ const ChatRow = memo(function ChatRow({ turn, minHeight, onAnswerTop, onSources,
       {!!turn.answer && <View style={s.card}>
         {!!turn.article && <Text style={s.label}>{turn.article.title}</Text>}
         <ChatMarkdown text={turn.answer} streaming={phase !== undefined} />
+        {turn.facts.some(f => !f.sourceOnly) && <PersonalAmounts label="chat figures" publicOnly={!turn.facts.some(f =>
+          /portfolio value|session P\/L|largest positions|industry mix| · position| value · | · (bought|sold|opening balance|balance correction|holding removed) · /i.test(f.label))}>
         {turn.facts.map((fact, i) => !fact.sourceOnly && <View key={i} style={styles.fact}>
           <Text style={s.label}>{fact.label}</Text><Text selectable style={s.small}>{fact.detail}</Text>
         </View>)}
+        </PersonalAmounts>}
         <SourcesButton sources={turn.sources} onPress={() => onSources(turn.id)} />
       </View>}
       {phase !== undefined && <View style={[s.row, { paddingVertical: 8 }]}><ActivityIndicator size="small" color={color.green} />

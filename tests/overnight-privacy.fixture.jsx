@@ -4,6 +4,7 @@
 import { createRoot } from 'react-dom/client';
 import { AppState, Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { AmountPrivacy } from '../components/PersonalAmounts';
 import { Positions } from '../components/MarketViews';
 import { samplePortfolio } from './portfolio.fixture.mjs';
 
@@ -24,9 +25,10 @@ AppState.addEventListener = (type, listener) => {
   return { remove: () => windowFocus.removeEventListener(type, listener) };
 };
 Platform.OS = 'android';
-function render(active) {
-  root.render(<SafeAreaProvider><Positions items={items} quotes={quotes} holding privateMode
-    active={active} onAdd={() => {}} onOpen={() => {}} /></SafeAreaProvider>);
+function render(active, all = false) {
+  root.render(<SafeAreaProvider><AmountPrivacy enabled={all} screen={active ? 'Portfolio' : 'Brief'}>
+    <Positions items={items} quotes={quotes} holding privateMode
+      active={active} onAdd={() => {}} onOpen={() => {}} /></AmountPrivacy></SafeAreaProvider>);
 }
 const button = (name) => document.querySelector('[aria-label="' + name + '"]');
 const modal = () => document.querySelector('[role="dialog"]');
@@ -52,7 +54,7 @@ async function run() {
     }
   };
   await open();
-  button('Close overnight breakdown').click();
+  button('Close breakdown').click();
   await wait(() => !modal() && button('Reveal portfolio totals'), 'Expected Close to restore the masked card');
   button('Reveal overnight totals').click();
   await wait(() => !button('Reveal portfolio totals'), 'Expected the amount control to reveal the totals');
@@ -70,6 +72,24 @@ async function run() {
   await wait(() => !modal(), 'Expected leaving Portfolio to close the list');
   render(true);
   await wait(() => button('Reveal portfolio totals') && !modal(), 'Expected a masked card on return');
+  render(true, true);
+  const reveal = () => button('Reveal NVDA position');
+  const hidden = () => reveal() && !document.body.textContent.includes('2 shares') &&
+    !document.body.textContent.includes('$300.00') && document.body.textContent.includes('$150.00');
+  await wait(hidden, 'Position amounts leaked or the public quote was hidden');
+  reveal().click();
+  await wait(() => document.body.textContent.includes('2 shares'), 'Position did not reveal');
+  windowFocus.dispatchEvent(new Event('blur'));
+  await wait(hidden, 'Position did not mask on blur');
+  reveal().click();
+  await wait(() => !reveal(), 'Reveal failed');
+  render(false, true);
+  await wait(hidden, 'Position did not mask when switching tabs');
+  render(true, true);
+  await wait(hidden, 'Position was visible on return');
+  button('See overnight value by holding').click();
+  await wait(() => modal() && button('Reveal NVDA overnight position'), 'Missing private breakdown');
+  if (modal().textContent.includes('$310.00')) throw Error('Private overnight value leaked');
 }
 run().then(() => { document.body.dataset.result = 'pass'; }, (error) => {
   document.body.dataset.result = error.message;

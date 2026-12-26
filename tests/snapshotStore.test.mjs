@@ -27,6 +27,25 @@ function device() {
 }
 const archived = (day, newsMode) => ({ day, newsMode, stories: [], checked: Date.now(), coverage: {}, curated: false });
 
+test('cache repair drops only the missing or corrupt day and lets a refresh replace it', async () => {
+  for (const damage of [null, '{', '{}']) {
+    const { db, reopen } = device();
+    const latest = archived('2026-12-03', 'normal'), old = archived('2026-12-02', 'normal');
+    const quotes = { META: { price: 100 } };
+    await reopen().save({ quotes, history: [latest, old], completedBrief: latest.day });
+    const [broken, healthy] = JSON.parse(db.get(indexKey)).briefs;
+    if (damage === null) db.delete(broken);
+    else db.set(broken, damage);
+    const reader = reopen(), result = await reader.load('normal');
+    assert.deepEqual(result.history, [old]);
+    assert.deepEqual(result.quotes, quotes);
+    assert.equal(result.completedBrief, undefined);
+    assert.deepEqual(JSON.parse(db.get(indexKey)).briefs, [healthy]);
+    await reader.save({ quotes, history: [latest] }, 'normal');
+    assert.deepEqual((await reopen().load()).history, [latest, old]);
+  }
+});
+
 test('a broader view can reuse newer narrower coverage after restart without reading the full archive', async () => {
   const { reopen } = device(), writer = reopen();
   const normal = archived('2026-12-03', 'normal'), flexible = archived('2026-12-01', 'flexible');

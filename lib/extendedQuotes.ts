@@ -1,3 +1,5 @@
+import { usCloseMinute } from './usSession.ts';
+import { matchesQuote } from './quotes.ts';
 import type { Instrument, Listing, Quote } from './domain';
 import { publishedClose, matchesYahooListing, price, quoteSessionDay, usQuoteVenue, yahooSymbol } from './quotes.ts';
 import { mapLimit, parseResponse, request } from './http.ts';
@@ -10,20 +12,20 @@ type Raw = Record<string, unknown>;
 export function overnightDay(now: number) {
   const clock = marketClock(now, 'America/New_York');
   const date = new Date(clock.date + 'T12:00:00Z');
-  if (clock.minute >= 16 * 60) date.setUTCDate(date.getUTCDate() + 1);
-  while ([0, 6].includes(date.getUTCDay())) date.setUTCDate(date.getUTCDate() + 1);
+  if (clock.minute >= usCloseMinute(clock.date)) date.setUTCDate(date.getUTCDate() + 1);
+  while (!usCloseMinute(date.toISOString().slice(0, 10))) date.setUTCDate(date.getUTCDate() + 1);
   return date.toISOString().slice(0, 10);
 }
 function sessionAt(time: number) {
   const { date, minute, weekday: dow } = marketClock(time, 'America/New_York');
-  const weekday = dow !== 'Sun' && dow !== 'Sat';
+  const coreEnd = usCloseMinute(date);
   if (minute >= 20 * 60 && !['Fri', 'Sat'].includes(dow)) {
     const next = new Date(Date.parse(date + 'T12:00:00Z') + 86400000).toISOString().slice(0, 10);
-    return { session: 'Overnight' as const, day: next, date };
+    return usCloseMinute(next) ? { session: 'Overnight' as const, day: next, date } : null;
   }
-  if (weekday && minute < 4 * 60) return { session: 'Overnight' as const, day: date, date };
-  if (weekday && minute < 570) return { session: 'Pre-market' as const, day: date, date };
-  if (weekday && minute >= 16 * 60 && minute < 20 * 60) return { session: 'After-hours' as const, day: overnightDay(time), date };
+  if (coreEnd && minute < 4 * 60) return { session: 'Overnight' as const, day: date, date };
+  if (coreEnd && minute < 570) return { session: 'Pre-market' as const, day: date, date };
+  if (coreEnd && minute >= coreEnd && minute < 20 * 60) return { session: 'After-hours' as const, day: overnightDay(time), date };
   return null;
 }
 function eligible(listing: Listing) {
@@ -42,7 +44,7 @@ function matchesBasket(trade: BasketTrade, day: string, now: number) {
 }
 
 export function overnightInputs(item: Listing, quote: Quote | undefined, day: string, now: number) {
-  if (!quote || item.currency !== 'USD' || quote.currency !== item.currency || quote.symbol !== item.symbol) return {};
+  if (!matchesQuote(item, quote) || item.currency !== 'USD') return {};
   const mark = quote.overnight?.day === day ? quote.overnight : undefined;
   const date = quoteSessionDay(item, quote);
   const dated = publishedClose(item, quote, day, now);
@@ -53,7 +55,7 @@ export function overnightInputs(item: Listing, quote: Quote | undefined, day: st
   // On a holiday or an illiquid listing a verified close can be older than the last
   // weekday. Keep it usable offline while trying history for a newer completed bar.
   const expected = new Date(day + 'T12:00:00Z');
-  do { expected.setUTCDate(expected.getUTCDate() - 1); } while ([0, 6].includes(expected.getUTCDay()));
+  do { expected.setUTCDate(expected.getUTCDate() - 1); } while (!usCloseMinute(expected.toISOString().slice(0, 10)));
   const newlyReported = quote.daily && date === dated?.day && quote.checked <= now + 60000 &&
     Number.isFinite(quote.checked) && overnightDay(quote.checked) === day;
   const olderClose = !!dated && !targetPrevious && !scoped && !newlyReported &&
@@ -68,7 +70,7 @@ export function overnightInputs(item: Listing, quote: Quote | undefined, day: st
 }
 export function visibleExtended(listing: Listing, quote?: Quote, now = Date.now()) {
   const trade = quote?.extended;
-  if (!quote || !trade || listing.symbol !== quote.symbol || !eligible(listing) || !price(trade.price) ||
+  if (!matchesQuote(listing, quote) || !trade || !eligible(listing) || !price(trade.price) ||
       !current(trade.session, trade.at, now) || trade.at <= quote.at) return;
   // A date-only close has a midnight UTC sentinel. A pre-open print from that same date is older.
   if (quote.daily && trade.session !== 'After-hours' && sessionAt(trade.at)!.day <= new Date(quote.at).toISOString().slice(0, 10)) return;

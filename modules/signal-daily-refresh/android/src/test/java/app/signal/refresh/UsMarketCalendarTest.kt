@@ -18,6 +18,12 @@ class UsMarketCalendarTest {
     }
   }
 
+  @Test fun quoteClockMatchesCoreSessions() {
+    assertEquals(960, UsMarketCalendar.closeMinute("2026-11-25"))
+    assertEquals(0, UsMarketCalendar.closeMinute("2026-11-26"))
+    assertEquals(780, UsMarketCalendar.closeMinute("2026-11-27"))
+  }
+
   @Test fun followsPublishedHolidaysAndHalfDays() {
     val thanksgiving = UsMarketCalendar.next(at("2026-11-26T09:00:00Z"))
     assertEquals(at("2026-11-27T18:00:00Z"), thanksgiving.closeAt)

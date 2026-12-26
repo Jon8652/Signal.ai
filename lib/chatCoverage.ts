@@ -9,6 +9,7 @@ export type NewsQuery = {
   topic?: string;
   session?: CloseSession;
   movers?: string[];
+  drivers?: string[];
 };
 export type Progress = (message: string) => void;
 export const savedChatStories = (snapshot: Snapshot, mode: NewsMode) =>
@@ -66,8 +67,13 @@ export function chatCoverage(query: NewsQuery, candidates: Story[], mode: NewsMo
   }
   if (kind === 'portfolio') {
     const covered = new Set(current.map(row => row.symbol));
+    if (query.drivers?.length) {
+      const missing = query.drivers.flatMap(symbol => listings.filter(l => l.symbol === symbol && !covered.has(symbol)));
+      if (missing.length) return { stories, gap: { ...query, listings: missing } };
+    }
     if (covered.size >= Math.min(3, listings.length) && sufficient(current)) return { stories, gap: undefined };
   }
-  const missing = listings.filter(item => !sufficient(current.filter(s => s.symbol === item.symbol)));
+  const missing = listings.filter(item => kind === 'portfolio'
+    ? !current.some(s => s.symbol === item.symbol) : !sufficient(current.filter(s => s.symbol === item.symbol)));
   return { stories, gap: missing.length ? { ...query, listings: missing } : undefined };
 }

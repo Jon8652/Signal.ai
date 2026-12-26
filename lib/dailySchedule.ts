@@ -1,9 +1,11 @@
+import { useSessionCalendar } from './usSession';
 import { Platform } from 'react-native';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 
 export type DailyRefreshSchedule = 'scheduled' | 'off' | 'restricted' | 'unavailable';
 
 type DailyRefreshModule = {
+  coreCloseMinute(day: string): number;
   queueNewsContinuation(requestedAt: number): Promise<void>;
   addListener(event: 'connectionRestored', listener: () => void): { remove(): void };
   getMorningTiming(): Promise<{ nextAt: number; lastStart: number; running: boolean }>;
@@ -25,6 +27,8 @@ type DailyRefreshModule = {
 export const dailyRefreshModule = Platform.OS === 'android'
   ? requireOptionalNativeModule<DailyRefreshModule>('SignalDailyRefresh')
   : null;
+
+if (dailyRefreshModule?.coreCloseMinute) useSessionCalendar(day => dailyRefreshModule.coreCloseMinute(day));
 
 export async function setDailyRefreshEnabled(enabled: boolean, times: number[]): Promise<void> {
   await dailyRefreshModule?.setEnabled(enabled, times);

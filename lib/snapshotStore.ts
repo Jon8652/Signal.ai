@@ -11,7 +11,7 @@ type Index = Omit<Snapshot, 'history'> & { version: 2; briefs: string[] };
 
 // Keep one Android SQLite row per day/mode. The small index and all changed rows
 // commit in one AsyncStorage multiSet transaction, including the upgrade from v1.
-export function createSnapshotStore(storage: Storage, prefix: string, recover: (error: unknown) => Promise<string | null>) {
+export function createSnapshotStore(storage: Storage, prefix: string, recover: (error: unknown) => Promise<string | null>, damaged = () => {}) {
   const indexKey = prefix + 'snapshot', rowPrefix = prefix + 'brief/';
   const key = (brief: Brief) => rowPrefix + (brief.newsMode ?? 'strict') + '/' + brief.day;
   let index: Index | undefined;
@@ -19,6 +19,7 @@ export function createSnapshotStore(storage: Storage, prefix: string, recover: (
   let lastView: Snapshot | undefined;
   const stored = new Map<string, Brief>();
   let legacy = false;
+  let dirtyIndex = false;
   let sweep = true;
 
   async function readIndex() {
@@ -27,17 +28,50 @@ export function createSnapshotStore(storage: Storage, prefix: string, recover: (
       index = { version: 2, quotes: {}, briefs: [] };
       return;
     }
-    const parsed = JSON.parse(raw) as Snapshot | Index;
+    let parsed: Snapshot | Index;
+    try {
+      parsed = JSON.parse(raw);
+      if (!parsed?.quotes || typeof parsed.quotes !== 'object' || Array.isArray(parsed.quotes) ||
+          (!('version' in parsed) && !Array.isArray(parsed.history))) throw Error('Invalid market snapshot');
+    }
+    catch { damaged(); index = { version: 2, quotes: {}, briefs: [] }; return; }
     if ('version' in parsed) {
-      if (parsed.version !== 2 || !Array.isArray(parsed.briefs) || parsed.briefs.some((id) => !id.startsWith(rowPrefix)))
-        throw Error('Unknown market cache version.');
+      if (parsed.version !== 2) throw Error('Unknown market cache version.');
+      if (!Array.isArray(parsed.briefs) || parsed.briefs.some(id => typeof id !== 'string' || !id.startsWith(rowPrefix))) {
+        damaged();
+        dirtyIndex = true;
+        parsed = { ...parsed, briefs: [], completedBrief: undefined };
+      }
       index = parsed;
     } else {
       const { history, ...rest } = parsed;
-      history.forEach((b) => stored.set(key(b), b));
+      history.forEach(b => { if (valid(b)) stored.set(key(b), b); else damaged(); });
       index = { ...rest, version: 2, briefs: [...stored.keys()] };
       legacy = true;
     }
+  }
+  function valid(b: Brief) {
+    return b && typeof b.day === 'string' && Array.isArray(b.stories) &&
+      b.stories.every(s => s && typeof s.title === 'string' && typeof s.url === 'string' &&
+        typeof s.symbol === 'string' && typeof s.publisher === 'string' && Number.isFinite(s.published));
+  }
+  async function readRows(active: Index, ids: string[]) {
+    const values = new Map(await storage.multiGet(ids).catch(() => Promise.all(ids.map(async id =>
+      [id, await storage.getItem(id)] as const))));
+    if (index !== active) return;
+    const bad = new Set<string>();
+    for (const id of ids) {
+      try {
+        const b = JSON.parse(values.get(id) ?? 'null');
+        if (valid(b) && key(b) === id) { stored.set(id, b); continue; }
+      } catch { /* Discard only this cache reference. */ }
+      bad.add(id);
+    }
+    if (!bad.size) return;
+    damaged();
+    const repaired = { ...active, briefs: active.briefs.filter(id => !bad.has(id)), completedBrief: undefined };
+    index = repaired;
+    await storage.multiSet([[indexKey, JSON.stringify(repaired)]]).catch(() => { dirtyIndex = true; });
   }
   async function current() {
     if (!index) {
@@ -55,13 +89,8 @@ export function createSnapshotStore(storage: Storage, prefix: string, recover: (
       .map((id) => ({ id, day: id.slice(id.lastIndexOf('/') + 1), newsMode: mode })), mode, now).map((b) => b.id) : briefs;
     const missing = ids.filter((id) => !stored.has(id));
     if (missing.length) {
-      const values = new Map(await storage.multiGet(missing));
+      await readRows(active, missing);
       if (index !== active) return load(mode, now);
-      for (const id of missing) {
-        const value = values.get(id);
-        if (!value) throw Error('A saved market brief could not be loaded.');
-        stored.set(id, JSON.parse(value) as Brief);
-      }
     }
     const previous = lastView?.history;
     const history = previous && ids.length === previous.length && ids.every((id, i) => stored.get(id) === previous[i])
@@ -81,7 +110,7 @@ export function createSnapshotStore(storage: Storage, prefix: string, recover: (
       .slice(0, 30).concat(active.briefs.filter((id) => !id.startsWith(modePrefix))) : [...entries.keys()];
     const next: Index = { ...rest, version: 2, briefs };
     const rows: [string, string][] = [];
-    if (legacy || active.quotes !== next.quotes || active.completedBrief !== next.completedBrief ||
+    if (dirtyIndex || legacy || active.quotes !== next.quotes || active.completedBrief !== next.completedBrief ||
         briefs.length !== active.briefs.length || briefs.some((id, i) => id !== active.briefs[i]))
       rows.push([indexKey, JSON.stringify(next)]);
     for (const id of briefs) {
@@ -92,6 +121,7 @@ export function createSnapshotStore(storage: Storage, prefix: string, recover: (
     index = next;
     lastView = snapshot;
     legacy = false;
+    dirtyIndex = false;
     for (const [id, brief] of entries) stored.set(id, brief);
     const keep = new Set(briefs);
     for (const id of stored.keys()) if (!keep.has(id)) stored.delete(id);
@@ -113,9 +143,8 @@ export function createSnapshotStore(storage: Storage, prefix: string, recover: (
     });
     const missing = ids.filter(id => !stored.has(id));
     if (missing.length) {
-      const rows = await storage.multiGet(missing);
+      await readRows(active, missing);
       if (active !== index) return narrowerBriefs(mode, sinceDay);
-      for (const [id, value] of rows) if (value) stored.set(id, JSON.parse(value));
     }
     return ids.flatMap(id => stored.get(id) ?? []);
   }

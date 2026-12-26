@@ -6,7 +6,7 @@ import { chatCoverage, newsTopic, type NewsQuery } from './chatCoverage.ts';
 import { companyIdentity } from './companyNews.ts';
 import { createGroundedReader, readGroundedStream, uncheckedFigure } from './groundedStream.ts';
 import { visibleExtended } from './extendedQuotes.ts';
-import { sameQuoteVenue } from './quotes.ts';
+import { matchesQuote } from './quotes.ts';
 import { collectChatSources, type ChatSource, type SourceFact } from './chatSources.ts';
 import { industryProfileUrl, type Industries } from './industries.ts';
 import { activityDetail, activityLabels, activityDirection, type PositionActivity } from './trades.ts';
@@ -39,8 +39,7 @@ function messageSources(selected: Evidence[]) {
   return collectChatSources(selected.flatMap((e) => e.inputs ?? [e]));
 }
 function pricedListing(q: Quote | undefined, item: Listing, now: number): q is Quote {
-  return !!q && q.symbol === item.symbol && q.currency === item.currency &&
-    (!q.exchange || sameQuoteVenue(q.exchange, item.exchange)) && Number.isFinite(q.price) && q.price > 0 &&
+  return matchesQuote(item, q) &&
     Number.isFinite(q.at) && q.at > 0 && q.at <= now + 60000 && Number.isFinite(q.checked) &&
     q.checked > 0 && q.checked <= now + 60000 && !!q.source && /^https:\/\//i.test(q.url);
 }
@@ -186,7 +185,8 @@ function positionEvidence(items: Instrument[], quotes: Record<string, ChatQuote>
       (n.gain ? ' · ' + (n.gain.gt(0) ? '+' : '') + priceText(n.gain) + ' vs close' : '') + ' · ' + coverage,
       context: coverage + '. ' + n.rows.map((r) => r.symbol + ' ' + r.kind).join(', '), inputs: [...inputs, ...trades] });
   }
-  return { summary, evidence, note, narrative };
+  const contributors = moves.filter(m => !m.day.isZero()).sort((a, b) => b.day.abs().cmp(a.day.abs())).slice(0, 3);
+  return { summary, evidence, note, narrative, contributors };
 }
 
 // Market figures are rendered from on-device evidence. The model supplies qualitative prose
@@ -321,6 +321,7 @@ export async function answerQuestion(request: ChatRequest, history: ChatTurn[], 
     return reply(Object.values(quotes).some((q) => q.savedRegular) ? 'Latest available observations, including saved prices.' : 'Latest observations from this lookup.', evidence);
   }
   let notice = '';
+  let unexplained = '';
   const required: Evidence[] = [...(portfolio?.summary ?? [])];
   if (request.stock) {
     const rows = performance.length ? performance : [{ label: 'Today, week and YTD', detail: 'Verified price history is unavailable.' }];
@@ -355,7 +356,8 @@ export async function answerQuestion(request: ChatRequest, history: ChatTurn[], 
     if (plan.mode === 'company') for (const symbol of missing) {
       if (!listings.some(item => item.symbol === symbol)) listings.push({ symbol, name: symbol, exchange: '', currency: '' });
     }
-    const query: NewsQuery = { kind: plan.mode, listings, topic };
+    const drivers = portfolio && !plan.symbols.length ? portfolio.contributors : [];
+    const query: NewsQuery = { kind: plan.mode, listings, topic, drivers: drivers.map(d => d.item.symbol) };
     const local = chatCoverage(query, brief?.stories || [], mode);
     let stories = local.stories;
     const needsNews = plan.mode !== 'portfolio' || topic ||
@@ -364,7 +366,13 @@ export async function answerQuestion(request: ChatRequest, history: ChatTurn[], 
       const latest = await services.news(local.gap).catch(() => null);
       if (latest) stories = chatCoverage(query, [...latest.stories, ...stories], mode).stories;
     }
-    const reports = stories.slice(0, 8).map((s) => newsEvidence(s));
+    const priority = drivers.map(d => stories.find(s => s.symbol === d.item.symbol)).filter((s): s is Story => !!s);
+    const lead = drivers[0];
+    if (lead && needsNews && !stories.some(s => s.symbol === lead.item.symbol)) {
+      unexplained = lead.item.symbol + ' made the largest ' + (lead.day.gt(0) ? 'positive' : 'negative') +
+        ' contribution. No verified report explained the move.';
+    }
+    const reports = [...new Set([...priority, ...stories])].slice(0, 8).map((s) => newsEvidence(s));
     evidence.push(...reports);
     if (request.stock && reports.length) required.push(reports[0]);
     if (request.stock && !reports.length) notice = 'No recent company news passed your selected filter.';
@@ -437,8 +445,10 @@ export async function answerQuestion(request: ChatRequest, history: ChatTurn[], 
     const headline = !answer && !priceQuestion ? evidence.find((e) => e.report && e.page?.publisher && !uncheckedFigure.test(e.detail)) : undefined;
     const localAnalysis = [...portfolio.narrative];
     if (headline) localAnalysis.push('A recent ' + headline.page!.publisher + ' headline was “' + headline.detail + '”.');
-    const turn = reply(answer || localAnalysis.join('\n\n') || 'I couldn’t verify the inputs for a portfolio analysis.', selected);
+    const analysis = answer || localAnalysis.join('\n\n') || 'I couldn’t verify the inputs for a portfolio analysis.';
+    const turn = reply([analysis, unexplained].filter(Boolean).join(' '), selected);
     turn.sources = messageSources([...(answer ? citedFacts : []), ...(headline ? [headline] : []), ...selected]);
+    if (services.stream && unexplained) onPartial(turn.answer, turn.sources);
     return turn;
   }
   const selected = new Set([...citedFacts, ...required]);

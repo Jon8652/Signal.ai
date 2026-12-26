@@ -178,6 +178,7 @@ export function parseBackup(text: string): PersonalData {
     searchModel: s.searchModel === undefined ? '' : string(s.searchModel, 300, true),
     base: normalizeBase(string(s.base, 2000)), model: string(s.model, 300, true),
     topics: string(s.topics, 1000, true), newsMode, dailyRefresh: bool(s.dailyRefresh), privateMode: bool(s.privateMode),
+    ...(s.hidePositions === true && { hidePositions: true }),
     refreshTimes: normalizeRefreshTimes(s.refreshTimes === undefined ? defaultSettings.refreshTimes : s.refreshTimes)
   };
   if (s.secContact) settings.secContact = string(s.secContact, 254);

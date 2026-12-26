@@ -1,3 +1,4 @@
+import { usCloseMinute } from './usSession.ts';
 import type { Listing, Quote } from './domain';
 import { Decimal } from 'decimal.js';
 import { marketClock } from './marketClock.ts';
@@ -10,6 +11,23 @@ const otcMarkets = new Set(['OTC', 'OTCPK', 'OTCQB', 'OTCQX', 'OTCID', 'PNK', 'O
 export function sameQuoteVenue(a: string, b: string) {
   return a === b || (otcMarkets.has(a.toUpperCase()) && otcMarkets.has(b.toUpperCase()));
 }
+export function matchesQuote(item: Listing, q?: Quote | null): q is Quote {
+  return !!q && q.symbol === item.symbol && q.currency === item.currency &&
+    (!q.exchange || (typeof q.exchange === 'string' && sameQuoteVenue(q.exchange, item.exchange))) &&
+    Number.isFinite(q.price) && q.price > 0;
+}
+
+export function listedQuotes(items: Listing[], saved: Record<string, Quote>) {
+  let filtered = saved;
+  for (const item of items) {
+    if (item.symbol in saved && !matchesQuote(item, saved[item.symbol])) {
+      if (filtered === saved) filtered = { ...saved };
+      delete filtered[item.symbol];
+    }
+  }
+  return filtered;
+}
+
 export function usQuoteVenue(exchange: string) {
   return ['NASDAQ', 'NYSE', 'NYSE Arca', 'NYSE American'].includes(exchange) || otcMarkets.has(exchange.toUpperCase());
 }
@@ -22,7 +40,7 @@ export function price(raw: unknown): number | null {
 // Retain actual dated closes when a later intraday trade takes over the quote.
 // A trade timestamp, including a trade late in the session, does not establish a close.
 export function publishedClose(listing: Listing, quote: Quote | undefined, before = '9999-12-31', now = Date.now()) {
-  if (!quote || listing.symbol !== quote.symbol || listing.currency !== quote.currency) return;
+  if (!matchesQuote(listing, quote)) return;
   const day = quote.at <= now + 60000 ? quoteSessionDay(listing, quote) : '';
   const candidates: (Quote['lastClose'])[] = [];
   if (quote.daily) candidates.push({ day, price: quote.price });
@@ -36,8 +54,8 @@ export function publishedClose(listing: Listing, quote: Quote | undefined, befor
 }
 
 export function preferQuote(listing: Listing, a: Quote | undefined, b: Quote | null) {
-  if (!b) return a;
-  if (!a || a.symbol !== b.symbol || a.currency !== b.currency || (a.exchange && !sameQuoteVenue(a.exchange, listing.exchange))) return b;
+  if (!matchesQuote(listing, b)) return matchesQuote(listing, a) ? a : undefined;
+  if (!matchesQuote(listing, a)) return b;
   const newest = a.at > b.at ? a : b;
   const before = newest.daily ? new Date(newest.at).toISOString().slice(0, 10) : undefined;
   const previous = publishedClose(listing, a, before), incoming = publishedClose(listing, b, before);
@@ -101,11 +119,12 @@ export function quoteSessionDay(listing: Listing, quote: Pick<Quote, 'at' | 'dai
 export function withinTradingHours(listing: Listing, now: number) {
   const venue = venues[listing.exchange] || (listing.currency === 'USD' ? venues.NYSE : undefined);
   if (!venue) return true;
-  const { weekday, minute } = marketClock(now, venue[0]);
+  const { weekday, minute, date } = marketClock(now, venue[0]);
+  if (venue[0] === 'America/New_York') return minute >= 570 && minute < usCloseMinute(date);
   return weekday !== 'Sat' && weekday !== 'Sun' && minute >= venue[1] && minute < venue[2];
 }
 export function needsIntraday(listing: Listing, quote: Quote | undefined, now: number) {
-  if (!quote || now - quote.at > 4 * 86400000) return true;
+  if (!matchesQuote(listing, quote) || now - quote.at > 4 * 86400000) return true;
   return withinTradingHours(listing, now) && (quote.daily || now - quote.at > 15 * 60000);
 }
 export function yahooSymbol(symbol: string) {
@@ -217,8 +236,8 @@ export function parseNasdaq(
   const minuteOfDay = hour * 60 + Number(time[5]);
   // Nasdaq can place an extended-session trade in primaryData. Only regular trades
   // can set this quote's price and previous-close baseline.
-  if (minuteOfDay < 570 || minuteOfDay > 960) return null;
   const wall = Date.UTC(Number(time[3]), month, Number(time[2]), hour, Number(time[5]));
+  if (minuteOfDay < 570 || minuteOfDay > usCloseMinute(new Date(wall).toISOString().slice(0,10))) return null;
   const eastern = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'America/New_York',
     hour: '2-digit',

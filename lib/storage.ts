@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { makeBudget } from './budget';
+import { listedQuotes } from './quotes';
 import { loadIndustries } from './industries';
 import { createSnapshotStore } from './snapshotStore';
 import { emptyHistory, recordObservation, type PortfolioHistory } from './portfolioHistory';
@@ -66,10 +67,11 @@ export const loadSettings = async () => restoreSettings(await read<Settings | nu
 export const savePortfolioPage = (page: PortfolioPage) => AsyncStorage.setItem(prefix + 'portfolioPage', page);
 export const loadInstruments = () => read<Instrument[]>('instruments', []);
 export const loadPortfolioIndustries = (holdings: Instrument[], signal?: AbortSignal) => loadIndustries(holdings, AsyncStorage, signal);
+let cacheDamaged = false;
 const snapshots = createSnapshotStore(AsyncStorage, prefix, async (error) => {
   if (!dailyRefreshModule || !/CursorWindow|row too big/i.test(String(error))) throw error;
   return dailyRefreshModule.readLegacySnapshot();
-});
+}, () => { cacheDamaged = true; });
 export const loadSnapshot = snapshots.load;
 export const saveSnapshot = snapshots.save;
 export const loadNarrowerBriefs = snapshots.narrowerBriefs;
@@ -94,8 +96,15 @@ async function readStartupPreferences() {
   const page: PortfolioPage = rows.get(prefix + 'portfolioPage') === 'heatmap' ? 'heatmap' : 'value';
   const items: Instrument[] = [...rows.values()].every(value => value === null)
     ? await initializeWatchlist() : JSON.parse(rows.get(prefix + 'instruments') ?? '[]');
+  const rawSettings = rows.get(prefix + 'settings');
+  const settings = rawSettings == null ? null : JSON.parse(rawSettings);
+  if ((rawSettings != null && (!settings || typeof settings !== 'object' || Array.isArray(settings) ||
+      ['base','model','topics','secContact'].some(key => settings[key] != null && typeof settings[key] !== 'string'))) ||
+      !Array.isArray(items) || items.some(i => !i || ![i.symbol, i.name, i.exchange, i.currency].every(s => typeof s === 'string' && s) ||
+        (i.position && (![i.position.shares, i.position.average].every(v => typeof v === 'string' && /^\d+(\.\d+)?$/.test(v)) || Number(i.position.shares) <= 0))))
+    throw Error('Personal records could not be read.');
   return {
-    settings: restoreSettings(JSON.parse(rows.get(prefix + 'settings') || 'null')),
+    settings: restoreSettings(settings),
     items,
     portfolioPage: page,
     used: recentAttempts(JSON.parse(rows.get(prefix + 'alphaAttempts') || '[]')),
@@ -104,8 +113,12 @@ async function readStartupPreferences() {
 
 export async function loadStartupData() {
   const preferences = readStartupPreferences();
-  const [saved, snapshot] = await Promise.all([preferences, loadSnapshot(preferences.then(p => p.settings.newsMode))]);
-  return { ...saved, snapshot };
+  const [saved, snapshot] = await Promise.all([preferences, loadSnapshot(preferences.then(p => p.settings.newsMode))
+    .catch(() => { cacheDamaged = true; return { quotes: {}, history: [] }; })]);
+  const cacheIssue = cacheDamaged;
+  cacheDamaged = false;
+  const quotes = listedQuotes(saved.items, snapshot.quotes);
+  return { ...saved, snapshot: quotes === snapshot.quotes ? snapshot : { ...snapshot, quotes }, cacheIssue };
 }
 export const loadBackgroundStatus = () => read<BackgroundRefreshStatus>('backgroundStatus', {});
 const backgroundListeners = new Set<() => void>();

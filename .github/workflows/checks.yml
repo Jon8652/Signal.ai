@@ -1,0 +1,40 @@
+name: Signal checks
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      EXPO_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - name: Test privacy and accessible labels
+        run: |
+          mkdir -p .android-build
+          NODE_ENV=development npx expo export:embed --entry-file tests/overnight-privacy.fixture.jsx --platform web --dev true --bundle-output .android-build/privacy.js
+          npm install --prefix "$RUNNER_TEMP/privacy" --ignore-scripts --no-save playwright-core@1.56.1
+          NODE_PATH="$RUNNER_TEMP/privacy/node_modules" CHROME_BIN="$(command -v google-chrome)" node scripts/check-privacy.cjs
+      - run: npx expo prebuild --platform android --no-install
+      - name: Test Android calendar and refresh logic
+        run: bash android/gradlew -p android :signal-daily-refresh:testDebugUnitTest --max-workers=2

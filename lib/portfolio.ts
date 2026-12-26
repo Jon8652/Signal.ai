@@ -1,3 +1,4 @@
+import { matchesQuote } from './quotes.ts';
 import { Decimal } from 'decimal.js';
 import { valuation, type Instrument, type Quote } from './domain.ts';
 import { price as validPrice, publishedClose, quoteSessionDay, withinTradingHours } from './quotes.ts';
@@ -49,7 +50,7 @@ export function portfolioSummary(items: Instrument[], quotes: Record<string, Quo
     const baseline = overnightInputs(item, q, day, now);
     const open = priceSession === 'current' && withinTradingHours(item, now);
     const venueDay = quoteSessionDay(item, { at: now, daily: false });
-    const intraday = open && q && !q.daily && q.symbol === item.symbol && q.currency === 'USD' && item.currency === 'USD' &&
+    const intraday = open && matchesQuote(item, q) && !q.daily && item.currency === 'USD' &&
       q.at <= now + 60000 && withinTradingHours(item, q.at) &&
       quoteSessionDay(item, q) === venueDay && validPrice(q.price);
     const night = open ? undefined : baseline.trade;

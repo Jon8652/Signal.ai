@@ -1,3 +1,4 @@
+import { listedQuotes } from './quotes';
 import type { Instrument, Keys, Listing, Quote, Settings } from './domain';
 import { request, mapLimit, checkActive, withDeadline } from './http';
 import { needsIntraday, parseAlpha, parseCnbc, parseNasdaq, parseYahoo, preferQuote as prefer, sameQuoteVenue, usQuoteVenue, yahooSymbol } from './quotes';
@@ -55,7 +56,7 @@ export async function getQuotes(
   signal?: AbortSignal,
   searchTimeout = 240000,
 ) {
-  const quotes = { ...saved };
+  const quotes = { ...listedQuotes(items, saved) };
   const ordered = [...items].sort((a, b) => Number(!!b.position) - Number(!!a.position));
   const confirmed = new Set<string>();
   for (let i = 0; i < ordered.length; i += 25) {

@@ -5,9 +5,10 @@ import { benchmarkComparison, benchmarkSource, loadBenchmark } from '../lib/port
 import type { HistoryPoint } from '../lib/portfolioHistory';
 import { Button, useAppTheme } from './ui';
 
-export function PortfolioBenchmark({ points }: { points: HistoryPoint[] }) {
+export function PortfolioBenchmark({ points, closes, setCloses }: { points: HistoryPoint[];
+  closes?: Record<string, number>; setCloses: (data?: Record<string, number>) => void }) {
   const { s } = useAppTheme();
-  const [closes, setCloses] = useState<Record<string, number>>(), [busy, working] = useState(false), [error, setError] = useState('');
+  const [busy, working] = useState(false), [error, setError] = useState('');
   const first = points[0], last = points.at(-1);
   if (!first || !last || first.day === last.day) return null;
   async function compare() {
@@ -21,6 +22,7 @@ export function PortfolioBenchmark({ points }: { points: HistoryPoint[] }) {
   return <View style={{ gap: 5 }}>
     {!closes && <Button secondary disabled={busy} label={busy ? 'Getting S&P 500 closes…' : 'Compare with S&P 500'} onPress={compare} />}
     {!!error && <Text style={s.small}>{error}</Text>}
+    {closes && <Button secondary label="Back to full period" onPress={() => setCloses()} />}
     {closes && (result ? <>
       <Text style={s.label}>Price returns · {result.first} – {result.last}</Text>
       <Text style={s.text}>Portfolio {pct(result.portfolio)}  ·  S&amp;P 500 {pct(result.benchmark)}</Text>

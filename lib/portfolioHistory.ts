@@ -1,6 +1,6 @@
 import { Decimal } from 'decimal.js';
 import type { Instrument, Quote } from './domain.ts';
-import { quoteSessionDay, sameQuoteVenue } from './quotes.ts';
+import { matchesQuote, quoteSessionDay, sameQuoteVenue } from './quotes.ts';
 
 type Mark = { symbol: string; exchange: string; shares: string; price: number; at: number; session: string; daily: boolean };
 export type HistoryPoint = { day: string; at: number; value: number | null; gain: number; index: number; openingGain: number; openingIndex: number };
@@ -10,8 +10,7 @@ export const historyLimit = 3660;
 const nyDay = (now: number) => quoteSessionDay({ symbol: '', exchange: 'NYSE', currency: 'USD', name: '' }, { at: now, daily: false });
 
 function priceMark(item: Instrument, q: Quote | undefined, now: number): Mark | undefined {
-  if (!item.position || !q || item.currency !== 'USD' || q.currency !== 'USD' || q.symbol !== item.symbol ||
-      (q.exchange && !sameQuoteVenue(q.exchange, item.exchange)) || !Number.isFinite(q.price) || q.price <= 0 ||
+  if (!item.position || !matchesQuote(item, q) || item.currency !== 'USD' ||
       !Number.isFinite(q.at) || q.at <= 0 || q.at > now + 60000) return;
   return { symbol: item.symbol, exchange: item.exchange, shares: item.position.shares, price: q.price,
     at: q.at, session: quoteSessionDay(item, q), daily: q.daily };

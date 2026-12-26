@@ -1,6 +1,7 @@
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { defaultSettings, localDay, visibleBriefHistory, type Instrument, type Keys, type PortfolioPage, type Settings, type Snapshot } from '../lib/domain';
+import { listedQuotes } from '../lib/quotes';
 import { dailyRefreshModule } from '../lib/dailySchedule';
 import { expediteForegroundRefresh, listenForRecoveredNews, refreshForeground } from '../lib/signalRefresh';
 import { broaderNewsPreview, createBriefReviewer } from '../lib/companyNews';
@@ -18,6 +19,7 @@ const initial: Model = {
   portfolioPage: 'value',
 };
 export function useSignal(showNews: boolean) {
+  const [attempt, retry] = useState(0), [loadFailed, setLoadFailed] = useState(false), [cacheIssue, warn] = useState(false);
   const [model, setModel] = useState(initial),
     [reviewTime, setReviewTime] = useState(Date.now),
     [phase, setPhase] = useState(''),
@@ -103,11 +105,12 @@ export function useSignal(showNews: boolean) {
       try {
         const saved = await store.loadStartupData();
         if (cancelled) return;
+        warn(saved.cacheIssue);
         update({ ...saved, ready: true });
         loaded.current = true;
         void run(pending.current);
       } catch {
-        if (!cancelled) say('Local storage could not be opened. Restart Signal to retry.');
+        if (!cancelled) setLoadFailed(true);
       }
     })();
     const sub = AppState.addEventListener('change', (next) => {
@@ -139,7 +142,7 @@ export function useSignal(showNews: boolean) {
       unsubscribe();
       stopRecovery();
     };
-  }, [run, update]);
+  }, [run, update, attempt]);
   const changed = () => {
     revision.current++;
     if (active.current) { pending.current = true; active.current.abort(); }
@@ -184,9 +187,12 @@ export function useSignal(showNews: boolean) {
     const visible = visibleBriefHistory(news, model.settings.newsMode, now);
     return review(visible, now);
   }, [news, model.settings.newsMode, review, reviewTime]);
-  const snapshot = useMemo(() => ({ ...model.snapshot, history }), [model.snapshot, history]);
-  const refresh = useCallback(() => run(true), [run]);
-  return { model: { ...model, snapshot }, ready: model.ready, phase, notice, refresh, saveItems, configure, choosePortfolioPage, restore };
+  const quotes = useMemo(() => listedQuotes(model.items, model.snapshot.quotes), [model.items, model.snapshot.quotes]);
+  const snapshot = useMemo(() => ({ ...model.snapshot, history, quotes }), [model.snapshot, history, quotes]);
+  const refresh = useCallback(() => { warn(false); return run(true); }, [run]);
+  const retryStartup = () => { setLoadFailed(false); retry(n => n + 1); };
+  return { model: { ...model, snapshot }, ready: model.ready, phase, notice, refresh, saveItems, configure, choosePortfolioPage, restore,
+    retryStartup, loadFailed, cacheIssue };
 }
 
 function recentBrief(model: Model) {

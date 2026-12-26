@@ -49,6 +49,13 @@ internal object UsMarketCalendar {
     }.timeInMillis
   }
 
+  fun closeMinute(date: String): Int {
+    val (year, month, day) = date.split("-").map { it.toInt() }
+    val local = calendar(0).apply { clear(); set(year, month-1, day, 12, 0) }
+    val end = close(local) ?: return 0
+    return calendar(end).get(Calendar.HOUR_OF_DAY) * 60
+  }
+
   fun next(now: Long): Session = find(now, true)
   fun latest(now: Long): Session = find(now, false)
   private fun find(now: Long, next: Boolean): Session {

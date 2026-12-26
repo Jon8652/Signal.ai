@@ -72,12 +72,38 @@ function mockStorage(t) {
   t.after(() => { hooks.deregister(); delete globalThis.startupDb; });
 }
 
+test('startup isolates bad news from holdings, and preserves unreadable personal records', async t => {
+  mockStorage(t);
+  const holding = {symbol:'XYZ', name:'Example', currency:'USD', exchange:'NYSE', position:{ shares:'10', average:'90' }};
+  for (const damage of [null, '{']) {
+    const broken = prefix + 'brief/normal/2026-11-25';
+    const rows = new Map([
+      [prefix+'instruments', JSON.stringify([holding])], [broken, damage],
+      [prefix+'snapshot', JSON.stringify({version:2, briefs:[broken], quotes:{XYZ:{...holding, exchange:'NASDAQ',price:120}}})],
+    ]);
+    globalThis.startupDb = {
+      getItem: async key => rows.get(key) ?? null,
+      multiGet: async keys => keys.map(key => [key, rows.get(key) ?? null]),
+      multiSet: async pairs => { for (const [key,value] of pairs) rows.set(key,value); },
+    };
+    const {loadStartupData} = await import('../lib/storage.ts?broken=' + String(damage));
+    const result = await loadStartupData();
+    assert.equal(result.cacheIssue, true);
+    assert.deepEqual(result.snapshot.quotes, {});
+    assert.deepEqual(result.items, [holding]);
+    assert.deepEqual(JSON.parse(rows.get(prefix+'snapshot')).briefs, []);
+    rows.set(prefix+'instruments','{');
+    await assert.rejects(loadStartupData());
+    assert.equal(rows.get(prefix+'instruments'),'{');
+  }
+});
+
 test('startup overlaps the snapshot index with one preferences batch and reads only the saved news mode', async t => {
   mockStorage(t);
   const day = '2026-12-01';
   const modes = ['strict', 'normal', 'flexible'];
   const briefId = mode => prefix + 'brief/' + mode + '/' + day;
-  const quotes = { META: { price: 100 } };
+  const quotes = { META: { price: 100, symbol: 'META', currency: 'USD', exchange: 'NASDAQ' } };
   const items = [{ symbol: 'META', name: 'Meta Platforms', currency: 'USD', exchange: 'NASDAQ', watched: true }];
   const preferenceKeys = ['settings', 'instruments', 'portfolioPage', 'alphaAttempts'].map(key => prefix + key);
 

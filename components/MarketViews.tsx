@@ -9,9 +9,10 @@ import {
   type Snapshot,
   type Story,
 } from '../lib/domain';
-import { withinTradingHours } from '../lib/quotes';
+import { listedQuotes, withinTradingHours } from '../lib/quotes';
 import { visibleExtended } from '../lib/extendedQuotes';
 import { Button, Card, useAppTheme } from './ui';
+import { PersonalAmounts } from './PersonalAmounts';
 import { OvernightBreakdown } from './OvernightBreakdown';
 import { CompanyEvents } from './CompanyEvents';
 import { briefListings, portfolioSummary } from '../lib/portfolio';
@@ -65,7 +66,8 @@ const PositionRow = memo(function PositionRow({ item, quote, holding, value, onO
   item: Instrument; quote?: Quote; holding: boolean; value?: number; onOpen: (i: Instrument) => void;
 }) {
   const { s } = useAppTheme();
-  return <Pressable accessibilityRole="button" onPress={() => onOpen(item)} style={s.card}>
+  return <View style={s.card}>
+    <Pressable accessibilityRole="button" onPress={() => onOpen(item)} style={{ gap: 6 }}>
     <View style={s.between}>
       <View style={{ flex: 1 }}>
         <Text style={s.sub}>{item.symbol}</Text>
@@ -77,10 +79,11 @@ const PositionRow = memo(function PositionRow({ item, quote, holding, value, onO
       </View>
     </View>
     <QuoteLabel item={item} quote={quote} />
-    {holding && <Text style={s.small}>
+    </Pressable>
+    {holding && <PersonalAmounts label={item.symbol + ' position'}><Pressable accessibilityRole="button" onPress={() => onOpen(item)}><Text style={s.small}>
       {item.position?.shares} shares · {value === undefined ? 'valuation unavailable' : priceText(value) + ' value'}
-    </Text>}
-  </Pressable>;
+    </Text></Pressable></PersonalAmounts>}
+  </View>;
 });
 
 const positionKey = (row: { item: Instrument }) => row.item.symbol;
@@ -111,7 +114,8 @@ export const Positions = memo(function Positions({
   const { height } = useWindowDimensions();
   // Revealing a prepared list takes priority over recalculating it with an incoming
   // quote batch. All valuations and row labels use the same map until it commits.
-  const quotes = useDeferredValue(incomingQuotes);
+  const deferred = useDeferredValue(incomingQuotes);
+  const quotes = useMemo(() => listedQuotes(items, deferred), [items, deferred]);
   const [fullList, setFullList] = useState(active);
   const expandList = useCallback(() => setFullList(true), []);
   useEffect(() => {
@@ -247,7 +251,7 @@ export const BriefView = memo(function BriefView({
   eventSettings, eventKey = '',
   snapshot,
   items,
-  onSetup,
+  onAddHolding,
   hasAi,
   onDiscuss,
   notice,
@@ -257,7 +261,7 @@ export const BriefView = memo(function BriefView({
   eventSettings?: import('../lib/domain').Settings;
   eventKey?: string;
   items: Instrument[];
-  onSetup: () => void;
+  onAddHolding?: () => void;
   hasAi: boolean;
   onDiscuss?: (story: Story) => void;
   notice?: string;
@@ -290,6 +294,11 @@ export const BriefView = memo(function BriefView({
   const header = (
     <View style={{ gap: s.body.gap }}>
       <Text style={s.title}>Daily brief</Text>
+      {!hasAi && onAddHolding && !items.some(i => i.position) && <Card>
+        <Text style={s.sub}>Explore the brief</Text>
+        <Text style={s.small}>Read publisher headlines for the market and your watchlist. No API key required.</Text>
+        <Button label="Add a holding" onPress={onAddHolding} />
+      </Card>}
       <SinceCheckedCard privateMode={!!eventSettings?.privateMode} items={items} snapshot={snapshot} onDiscuss={onDiscuss} />
       {!!notice && <Text style={s.small} accessibilityLiveRegion="polite">{notice}</Text>}
       {!!deltas.length && (
@@ -311,15 +320,6 @@ export const BriefView = memo(function BriefView({
         </Card>
       )}
       {eventSettings && <CompanyEvents items={items} settings={eventSettings} apiKey={eventKey}/>}
-      {!hasAi && (
-        <Card>
-          <Text style={s.sub}>Connect an AI provider</Text>
-          <Text style={s.small}>
-            Add your model and key for chat and personalized headline selection. Web search is optional.
-          </Text>
-          <Button secondary label="Open Settings" onPress={onSetup} />
-        </Card>
-      )}
       {!b && (
         <Card>
           <Text style={s.sub}>Daily brief</Text>

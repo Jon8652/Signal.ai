@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { PersonalAmounts } from './PersonalAmounts';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { examples, positiveDecimal, type Instrument, type Listing } from '../lib/domain';
@@ -143,6 +144,7 @@ export function InstrumentEditor({ list, edit, kind, alpha, onClose, onSave }: P
               <Text style={s.small}>
                 {pick.exchange} · {pick.currency}
               </Text>
+              <PersonalAmounts label="position editor" publicOnly={!holding}>
               {holding && (
                 <>
                   <View style={[s.row, { flexWrap: 'wrap' }]}>
@@ -170,6 +172,7 @@ export function InstrumentEditor({ list, edit, kind, alpha, onClose, onSave }: P
                 </>
               )}
               <Button disabled={busy} label={!holding ? 'Save to watchlist' : action === 'buy' ? 'Record purchase' : action === 'sell' ? 'Record sale' : 'Save holding'} onPress={save} />
+              </PersonalAmounts>
             </Card>
           )}
           {!!msg && <Text style={s.text}>{msg}</Text>}

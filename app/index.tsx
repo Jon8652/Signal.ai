@@ -12,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { AmountPrivacy } from '../components/PersonalAmounts';
 import { useSignal } from '../hooks/useSignal';
 import { useDailySchedule } from '../hooks/useDailySchedule';
 import { useCloseRecap } from '../hooks/useCloseRecap';
@@ -71,7 +72,7 @@ export default function Home() {
   const [editor, edit] = useState<{ kind: 'Portfolio' | 'Watchlist'; item?: Instrument } | null>(null);
   const [selected, select] = useState(''),
     [detailKind, setDetailKind] = useState<'Portfolio' | 'Watchlist'>('Portfolio');
-  const { model, ready, phase, notice, refresh, saveItems, configure, choosePortfolioPage, restore } =
+  const { model, ready, phase, notice, refresh, saveItems, configure, choosePortfolioPage, restore, retryStartup, loadFailed, cacheIssue } =
     useSignal(tab === 'Brief' || tab === 'Chat' || !!selected);
   const { items, snapshot, settings, keys, keysStatus, used } = model;
   // Build one first screenful between network responses. A tap can always open a
@@ -155,8 +156,17 @@ export default function Home() {
       ],
     );
   }
+  if (loadFailed) return <SafeAreaView style={s.page}><View style={s.body}>
+    <Text style={s.title}>Couldn’t open your saved portfolio</Text>
+    <Text style={s.text}>Your personal records have been left in place. Unlock your phone and try again. Keep the app installed to preserve your data.</Text>
+    <Pressable accessibilityRole="button" onPress={retryStartup} style={{ paddingVertical: 14 }}><Text style={s.link}>Try again</Text></Pressable>
+  </View></SafeAreaView>;
   return (
+    <AmountPrivacy enabled={!!(settings.privateMode && settings.hidePositions)} screen={tab + selected + (editor ? 'editing' : '')}>
     <SafeAreaView style={s.page}>
+      {cacheIssue && !snapshot.completedBrief && <Pressable accessibilityRole="button" onPress={refresh} style={{ padding: 12 }}>
+        <Text style={s.link}>Some saved news couldn’t be opened. Tap to refresh.</Text>
+      </Pressable>}
       <View style={{ ...s.between, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 9 }}>
         <Text style={{ fontSize: 23, fontWeight: '800', letterSpacing: -1, color: color.green }}>Signal.ai</Text>
         {phase ? (
@@ -183,7 +193,7 @@ export default function Home() {
             <TabContents visible={active} brief={name === 'Brief'} preparedQuotes={mounted[name] === 'prepared' ? snapshot.quotes : undefined}>
               {name === 'Brief' && ready ? (
                 <BriefView key={restores} snapshot={snapshot} items={items} hasAi={!!settings.model && (!providerReady || !!keys.qwen)}
-                  eventSettings={settings} eventKey={keys.qwen} onSetup={setup} onDiscuss={discuss} notice={notice} onRefresh={refresh} />
+                  eventSettings={settings} eventKey={keys.qwen} onAddHolding={addHolding} onDiscuss={discuss} notice={notice} onRefresh={refresh} />
               ) : ready && name !== 'Brief' ? (
                 <Positions key={restores} items={items} quotes={snapshot.quotes} holding={name === 'Portfolio'}
                   notice={notice} onRefresh={refresh}
@@ -277,5 +287,6 @@ export default function Home() {
         />
       )}
     </SafeAreaView>
+    </AmountPrivacy>
   );
 }

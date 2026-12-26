@@ -72,6 +72,7 @@ class DailyRefreshModule : Module() {
     AsyncFunction("setCloseEnabled") Coroutine { enabled: Boolean ->
       withContext(Dispatchers.IO) { CloseNotification.enable(context, enabled) }
     }
+    Function("coreCloseMinute") { day: String -> UsMarketCalendar.closeMinute(day) }
     Function("lastCloseSession") {
       val session = UsMarketCalendar.latest(System.currentTimeMillis())
       mapOf("day" to session.day, "previous" to session.previous, "closeAt" to session.closeAt)

@@ -184,7 +184,7 @@ test('a daily close survives replacement by intraday quotes and is available acr
   assert.equal(p.value.toString(), '380');
   assert.equal(p.gain.toString(), '80');
   assert.deepEqual(p.missingSymbols, []);
-  assert.deepEqual(p.olderCloseSymbols, ['NVDA']);
+  assert.deepEqual(p.olderCloseSymbols, [], 'Wednesday is the previous session after Thanksgiving');
   assert.equal(preferQuote(item, undefined, intraday), intraday);
 });
 

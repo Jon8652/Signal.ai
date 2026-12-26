@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { FlatList, Modal, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { PersonalAmounts } from './PersonalAmounts';
 import { loadPositionActivity } from '../lib/storage';
 import { activityDetail, activityLabels, type PositionActivity } from '../lib/trades';
 import { Button, Card, errorText, useAppTheme } from './ui';
@@ -22,7 +23,8 @@ export function PositionActivitySheet({ onClose }: { onClose: () => void }) {
       <FlatList data={rows} contentContainerStyle={s.body} keyExtractor={(_, i) => String(i)}
         ListEmptyComponent={<Text style={s.small}>{message}</Text>}
         renderItem={({ item }) => <Card><Text style={s.sub}>{item.symbol} · {activityLabels[item.kind]}</Text>
-          <Text style={s.text}>{activityDetail(item)}</Text><Text style={s.small}>{new Date(item.at).toLocaleString()}</Text></Card>} />
+          <PersonalAmounts label={item.symbol + ' trade'}><Text style={s.text}>{activityDetail(item)}</Text></PersonalAmounts>
+          <Text style={s.small}>{new Date(item.at).toLocaleString()}</Text></Card>} />
     </SafeAreaView>
   </Modal>;
 }

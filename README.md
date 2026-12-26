@@ -8,9 +8,10 @@ Open the download on your phone and tap **Install**. If Signal or Signal.ai is a
 
 ## First run
 
-1. Open **Settings → AI provider**, enter your HTTPS base URL, model ID and API key, then tap **Test chat**. Choose **Chat Completions** or **Responses** under **Chat and analysis** to match your model. Tap **Save settings** to keep your changes.
-2. Go to **Portfolio → Add holding**, select the listing and enter your share count and average purchase price. On a fresh install, **Watchlist** starts with Tesla, Amazon, Alphabet (GOOGL), Microsoft, NVIDIA, Apple and Meta. Use **Watchlist → Add stock** to follow another company, or remove any starter stock. Updates keep your saved list. Check the exchange when choosing a listing, particularly for OTC names such as BYDDY. Holdings use USD. Watchlist quotes use the listing’s trading currency.
-3. Optionally, add an **Alpha Vantage** key for US closing prices or a contact email under **SEC filings** for earnings lookups. The app stores API keys in Android SecureStore.
+1. **Explore the brief.** Publisher feeds work without an API key. Tap a headline to read the original story.
+2. **Add a holding.** Go to **Portfolio → Add holding**, select the listing and enter your share count and average purchase price. On a fresh install, **Watchlist** starts with Tesla, Amazon, Alphabet (GOOGL), Microsoft, NVIDIA, Apple and Meta. Use **Watchlist → Add stock** to follow another company, or remove any starter stock. Updates keep your saved list. Check the exchange when choosing a listing, particularly for OTC names such as BYDDY. Holdings use USD. Watchlist quotes use the listing’s trading currency.
+3. **Try Chat** when you want analysis. Tap **Open Settings**, enter your provider’s HTTPS base URL, model ID and key, choose Chat Completions or Responses, then tap **Test chat** and **Save settings**.
+4. Optionally, add an **Alpha Vantage** key for US closing prices or a contact email under **SEC filings** for earnings lookups. The app stores API keys in Android SecureStore.
 
 ## Chat and optional web search
 
@@ -51,7 +52,7 @@ Adding a stock starts a search for its official investor-relations page. You can
 
 ## 🔒 Privacy, backups and refresh
 
-Positions, cost bases and preferences stay on your phone, along with quotes and up to 30 briefs per news mode. Chat sends your question, recent conversation and relevant source material to your configured AI provider. Portfolio questions can also include relative holding weights and dated position edits, purchases and sales. Exact trade quantities and execution prices are displayed locally. Enable **Private mode** to hide portfolio and overnight totals and their gains or losses. Tap to reveal them. The app follows Android’s light or dark theme.
+Positions, cost bases and preferences stay on your phone, along with quotes and up to 30 briefs per news mode. Chat sends your question, recent conversation and relevant source material to your configured AI provider. Portfolio questions can also include relative holding weights and dated position edits, purchases and sales. Exact trade quantities and execution prices are displayed locally. Enable **Private mode** to hide portfolio and overnight totals and their gains or losses. Choose **Hide all personal amounts** to also mask individual positions, trades and personal Chat facts. Tap to reveal them. Changing tabs or leaving the app hides them again. The app follows Android’s light or dark theme.
 
 **Moving phones?** In **Settings → Export encrypted backup**, choose a passphrase and save the file. On the new phone, open **Settings → Import information**, enter the passphrase, choose the file, review the counts and tap **Replace and restore**. The backup includes holdings, quantities, average costs, position activity, portfolio performance history, watchlist, issuer URLs, preferences and starred conversations with every reply and source. Reopen them under **Chat → Saved chats**. Older backups preserve conversations already on the phone. Enter your API keys again on the new phone.
 

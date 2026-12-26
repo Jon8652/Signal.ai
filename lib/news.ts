@@ -338,7 +338,7 @@ export async function getChatNews(query: NewsQuery, settings: Settings, key: str
         'Only use reporting from that session. Movers to check: ' + (query.movers || []).join(', ')
       : marketQuery ? 'Find recent market reporting and confirmed drivers of the trading session.'
         : 'Find recent material news about these exact issuers, excluding namesakes: ' +
-          JSON.stringify(firms.map(({symbol, identity}) => ({symbol, name: identity.company, aliases: identity.aliases})));
+          JSON.stringify(firms.map(({symbol, identity}) => ({symbol, name: identity.company})));
     const result = await searchProvider(settings, key,
       subject + (session ? ' ' : ' Prioritize the last 24 hours. ') + (topic ? 'Focus on ' + topic + '. ' : '') +
       searchSources[mode] + ' Return up to eight dated direct article links as {"urls":["https://..."]}. No prices or prose.',
