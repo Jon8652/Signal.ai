@@ -62,6 +62,10 @@ Positions, cost bases and preferences stay on your phone, along with quotes and 
 
 **Switching apps during a news refresh.** You can leave Signal.ai while the brief is loading, even with the morning schedule off. Android keeps a one-time job for the pending update. If the process stops or the connection drops, the job can resume from saved headlines when connected. Temporary provider failures get up to three retries. Android’s battery and background restrictions can delay the work.
 
+## Release versions
+
+Signal.ai uses **major.minor.patch** version numbers. Patch releases cover bug fixes and performance optimisations. Minor releases add features or substantial improvements. Major releases introduce a major redesign or breaking changes.
+
 ## Build from source
 
 <details>

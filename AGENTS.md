@@ -1,5 +1,13 @@
 # Android releases
 
+Choose the next version from the latest stable release using the highest applicable change level.
+
+- Increment the patch version for bug fixes and performance optimisations.
+- Increment the minor version for new features or substantial improvements. Reset the patch to zero.
+- Increment the major version for major redesigns or breaking changes. Reset the minor and patch to zero.
+
+Keep the version in `app.json`, `package.json` and the root entries of `package-lock.json` in sync. Increment the Android `versionCode` for every release, including minor and major releases.
+
 When delivering a new Signal.ai APK to the user, publish it to GitHub Releases in `Jon8652/Signal.ai` as part of the same task.
 
 1. Build from the committed release source. Verify the signed APK's package, version name, increasing Android version code and signing certificate against the previous release.
