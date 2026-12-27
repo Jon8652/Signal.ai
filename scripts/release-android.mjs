@@ -8,24 +8,19 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { apk, candidatePath, fileHash, releaseDigest, rotateFiles } from './release-files.mjs';
 
-const { values: { draft, mirror } } = parseArgs({
-  options: { draft: { type: 'string' }, mirror: { type: 'string' } },
+const { values: { draft } } = parseArgs({
+  options: { draft: { type: 'string' } },
 });
 const root = realpathSync(join(import.meta.dirname, '..'));
-const roots = [root];
-if (mirror) roots.push(realpathSync(mirror));
-assert.equal(new Set(roots).size, roots.length, 'Duplicate checkout');
 const repo = 'Jon8652/Signal.ai';
 const api = 'https://api.github.com/repos/' + repo;
 const link = 'https://github.com/' + repo + '/releases/latest/download/' + apk;
 const tag = 'v' + JSON.parse(readFileSync(join(root, 'app.json'), 'utf8')).expo.version;
 assert.match(tag, /^v\d+\.\d+\.\d+$/);
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
-for (const path of roots) {
-  assert.equal(realpathSync(git(path, 'rev-parse', '--show-toplevel')), path);
-  assert.equal(git(path, 'remote', 'get-url', 'origin'), 'https://github.com/' + repo + '.git');
-  assert.equal(git(path, 'ls-files', '--', 'artifacts', '.android-build'), '', 'Tracked output files');
-}
+const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+assert.equal(realpathSync(git('rev-parse', '--show-toplevel')), root);
+assert.equal(git('remote', 'get-url', 'origin'), 'https://github.com/' + repo + '.git');
+assert.equal(git('ls-files', '--', 'artifacts', '.android-build'), '', 'Tracked output files');
 
 async function github(path, options) {
   const response = await fetch(api + path, { redirect: 'error', signal: AbortSignal.timeout(60000), ...options });
@@ -37,7 +32,7 @@ const stage = candidatePath(root);
 const candidate = stage && fileHash(stage);
 const hash = candidate ?? fileHash(join(root, 'artifacts', apk));
 assert(hash, 'No signed APK found');
-const head = git(root, 'rev-parse', 'HEAD');
+const head = git('rev-parse', 'HEAD');
 if (draft !== undefined) {
   assert.match(draft, /^[1-9]\d*$/, 'Supply the numeric GitHub draft release ID');
   assert(candidate, 'Build with -OutputDirectory .android-build/candidate first');
@@ -77,4 +72,4 @@ for await (const chunk of download.body) sha.update(chunk);
 assert.equal(sha.digest('hex'), hash, 'Public APK differs from local build');
 console.log('Verified', link, hash);
 const releases = await github('/releases?per_page=100');
-console.log('Local cleanup', rotateFiles(roots, tag, releases, hash));
+console.log('Local cleanup', rotateFiles(root, tag, releases, hash));

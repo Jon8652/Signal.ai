@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { copyFileSync, constants, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync } from 'node:fs';
+import { copyFileSync, constants, lstatSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 
@@ -58,7 +58,7 @@ function collectOutputs(dir, remove) {
   if (!readdirSync(dir).length) rmdirSync(dir);
 }
 
-export function rotateFiles(roots, tag, releases, verifiedHash) {
+export function rotateFiles(root, tag, releases, verifiedHash) {
   // Use publication order so minor/major bumps and skipped versions work.
   const stable = releases.filter(r => !r.draft && !r.prerelease && tagFormat.test(r.tag_name))
     .sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));
@@ -68,36 +68,28 @@ export function rotateFiles(roots, tag, releases, verifiedHash) {
   assert(previous && previous.tag_name !== tag, 'Missing rollback release');
   const priorHash = releaseDigest(previous);
   const archiveName = r => 'Signal.ai-' + r.tag_name.slice(1) + '.apk';
-  const stage = candidatePath(roots[0]);
+  assert(directory(root));
+  const stage = candidatePath(root);
   const staged = stage && fileHash(stage);
   if (staged) assert.equal(staged, verifiedHash, 'Candidate differs from latest release');
 
-  // Preflight every checkout before replacing the first copy.
-  const folders = roots.map(root => {
-    assert(directory(root));
-    const dir = join(root, 'artifacts');
-    directory(dir);
-    const current = join(dir, apk);
-    const rollback = join(dir, archiveName(previous));
-    const old = fileHash(current);
-    const saved = fileHash(rollback);
-    assert(!old || old === priorHash || old === verifiedHash, 'Unrecognized local APK at ' + current);
-    assert(!saved || saved === priorHash, 'Unrecognized rollback at ' + rollback);
-    return { dir, current, rollback, old, saved };
-  });
-  const source = staged ? stage : folders[0].current;
-  assert.equal(fileHash(source), verifiedHash, 'Missing verified local build');
-  const prior = folders.find(f => f.saved)?.rollback ?? folders.find(f => f.old === priorHash)?.current;
-  assert(prior, 'Missing local rollback APK');
-  for (const f of folders) {
-    if (!directory(f.dir)) mkdirSync(f.dir);
-    install(prior, f.rollback, priorHash);
-    assert.equal(fileHash(f.rollback), priorHash);
+  const dir = join(root, 'artifacts');
+  assert(directory(dir), 'Missing local APK directory');
+  const current = join(dir, apk);
+  const rollback = join(dir, archiveName(previous));
+  const old = fileHash(current);
+  const saved = fileHash(rollback);
+  assert(!old || old === priorHash || old === verifiedHash, 'Unrecognized local APK at ' + current);
+  assert(!saved || saved === priorHash, 'Unrecognized rollback at ' + rollback);
+  assert(staged || old === verifiedHash, 'Missing verified local build');
+  // Save and verify the rollback before replacing the current installer.
+  if (!saved) {
+    assert.equal(old, priorHash, 'Missing local rollback APK');
+    install(current, rollback, priorHash);
   }
-  for (const f of folders) {
-    install(source, f.current, verifiedHash);
-    assert.equal(fileHash(f.current), verifiedHash);
-  }
+  assert.equal(fileHash(rollback), priorHash);
+  if (staged) install(stage, current, verifiedHash);
+  assert.equal(fileHash(current), verifiedHash);
 
   let files = 0, bytes = 0;
   function remove(path) {
@@ -107,17 +99,15 @@ export function rotateFiles(roots, tag, releases, verifiedHash) {
     files++;
     bytes += stat.size;
   }
-  for (const [i, root] of roots.entries()) {
-    const { dir } = folders[i];
-    for (const r of stable) {
-      if (r === previous) continue;
-      const path = join(dir, archiveName(r));
-      if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) continue;
-      if (fileHash(path) === releaseDigest(r)) remove(path);
-      else console.warn('Kept unverified local archive', path);
-    }
-    const build = join(root, '.android-build');
-    if (!directory(build)) continue;
+  for (const r of stable) {
+    if (r === previous) continue;
+    const path = join(dir, archiveName(r));
+    if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) continue;
+    if (fileHash(path) === releaseDigest(r)) remove(path);
+    else console.warn('Kept unverified local archive', path);
+  }
+  const build = join(root, '.android-build');
+  if (directory(build)) {
     const tests = join(build, 'release-tests');
     const run = join(tests, tag);
     if (directory(tests) && directory(run)) collectOutputs(run, remove);

@@ -15,7 +15,7 @@ When delivering a new Signal.ai APK to the user, publish it to GitHub Releases i
 3. Check the uploaded asset's SHA-256 against the local file before publishing the draft as the latest stable release. On retry, reuse a matching asset. If the bytes differ for a published version, issue a new version so existing release links keep their original contents.
 4. Download the APK through the public README link without signing in and verify its SHA-256. Give the user that same link when the release is ready.
 
-For steps 3 and 4, run `npm run release:android -- --draft <numeric-release-id> --mirror ../Signal.ai` from the main working copy. This publishes the verified draft and automatically rotates local files in both project checkouts after public verification. Omit the mirror flag when there is no second checkout. If publication succeeded but verification or cleanup failed, retry without `--draft`. Report the cleanup count and bytes with the release.
+Use one checkout for development, upgrade tests and releases. For steps 3 and 4, run `npm run release:android -- --draft <numeric-release-id>` from the project root. This publishes the verified draft and automatically rotates local files after public verification. If publication succeeded but verification or cleanup failed, retry with `npm run release:android`. Report the cleanup count and bytes with the release.
 
 Put temporary test output under `.android-build/release-tests/v<version>/`. Use `.bundle.js`, `.test.json` and `.test.html` for generated bundles, data and pages. Keep reusable test sources, credentials and backups outside this directory. Retain only the latest and immediately previous stable APK locally. Leave GitHub release history and unverified local archives intact.
 
