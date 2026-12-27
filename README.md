@@ -66,6 +66,8 @@ Positions, cost bases and preferences stay on your phone, along with quotes and 
 
 Signal.ai uses **major.minor.patch** version numbers. Patch releases cover bug fixes and performance optimisations. Minor releases add features or substantial improvements. Major releases introduce a major redesign or breaking changes.
 
+After a verified release, the maintainer’s release command keeps the latest APK and the previous stable APK for rollback. It removes verified older local copies and temporary test output for that release. Older releases remain available on GitHub.
+
 ## Build from source
 
 <details>
